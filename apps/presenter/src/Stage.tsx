@@ -1,0 +1,158 @@
+import { useEffect, useState } from 'react';
+import { Circle } from 'lucide-react';
+import type { PresentationState } from '@anthem/shared';
+import { resolveTemplateVariables, slideText } from '@anthem/shared';
+import { LyricScroll } from './LyricScroll';
+
+export function StageView() {
+  const [state, setState] = useState<PresentationState | null>(null);
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const api = window.anthem;
+    if (!api) return;
+    const off = api.onPresentationState(setState);
+    void api.getState().then((value) => {
+      if (value) setState(value);
+    });
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => {
+      off();
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  if (!state) {
+    return (
+      <div className="stage-waiting">
+        <div className="presenter-mark">A</div>
+        <p>Waiting for Anthem Presenter…</p>
+      </div>
+    );
+  }
+
+  return <StageDisplay state={state} now={now} />;
+}
+
+export function StageDisplay({ state, now }: { state: PresentationState; now: Date }) {
+  const slide = state.slides[state.index];
+  const nextSlide = state.slides[state.index + 1];
+  const countdownSeconds = state.countdownTo
+    ? Math.max(0, Math.ceil((new Date(state.countdownTo).getTime() - now.getTime()) / 1000))
+    : 0;
+  const countdownLabel =
+    countdownSeconds > 0
+      ? `${String(Math.floor(countdownSeconds / 60)).padStart(2, '0')}:${String(countdownSeconds % 60).padStart(2, '0')}`
+      : '';
+  const meta = slide?.itemMeta ?? {};
+  const songKey = typeof meta.songKey === 'string' ? meta.songKey : '';
+  const tempo = typeof meta.tempo === 'string' ? meta.tempo : '';
+  const songMeta = [songKey ? `Key ${songKey}` : '', tempo ? `${tempo} bpm` : ''].filter(Boolean).join(' · ');
+  const chords = slide?.slide.chords?.trim() ?? '';
+  const config = state.stageConfig ?? { showClock: true, showCountdown: true, showNotes: true, showChords: true };
+  const variables = {
+    clock: now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
+    date: now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
+    service: state.serviceTitle ?? '',
+    item: slide?.itemTitle ?? state.itemTitle,
+    slide: slide?.slide.label ?? '',
+    index: state.index + 1,
+    total: state.total,
+    countdown: countdownLabel,
+  };
+
+  return (
+    <div className="stage-root">
+      <header className="stage-head">
+        <div className="stage-brand">
+          <div className="presenter-mark small">A</div>
+          <span>Anthem Stage</span>
+        </div>
+        <div className="stage-item">
+          <strong>{slide?.itemTitle ?? state.itemTitle}</strong>
+          <span>
+            {slide?.slide.label || `Slide ${state.index + 1} of ${state.total}`}
+            {songMeta ? ` · ${songMeta}` : ''}
+          </span>
+        </div>
+        <div className="stage-clock">
+          {config.showClock ? (
+            <strong>{now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</strong>
+          ) : null}
+          <span className={state.live && !state.black ? 'stage-live' : 'stage-off'}>
+            <Circle size={7} fill="currentColor" /> {state.live && !state.black ? 'Live' : 'Preview'}
+          </span>
+          {config.showCountdown && countdownLabel ? <span className="stage-countdown">Starts in {countdownLabel}</span> : null}
+        </div>
+      </header>
+
+      {state.stageMessage ? (
+        <div className="stage-alert">
+          <strong>Stage message</strong>
+          <span>{state.stageMessage}</span>
+        </div>
+      ) : null}
+
+      {state.layout?.lyricScrollStage && !state.quickSlide ? (
+        // Proclaim-style scrolling: the current lyric on top, upcoming lyrics (even the next song) below.
+        <main className="stage-grid single stage-scroll">
+          <LyricScroll
+            className="stage"
+            blocks={state.slides.map((entry, position) => ({
+              key: String(position),
+              text: resolveTemplateVariables(slideText(entry.slide), variables) || (entry.itemId !== state.slides[position - 1]?.itemId ? entry.itemTitle : ''),
+            }))}
+            current={state.index}
+            scale={0.9}
+          />
+        </main>
+      ) : (
+      <main
+        className={
+          state.stageLayout === 'current'
+            ? 'stage-grid single current-only'
+            : state.stageLayout === 'next'
+              ? 'stage-grid single next-only'
+              : 'stage-grid'
+        }
+      >
+        {state.stageLayout !== 'next' ? (
+          <section className="stage-current">
+            <span className="stage-label">Current</span>
+            <div className="stage-lyrics current">{resolveTemplateVariables(state.currentText, variables) || '—'}</div>
+            {config.showNotes && state.notes ? <div className="stage-notes">{state.notes}</div> : null}
+          </section>
+        ) : null}
+        {state.stageLayout !== 'current' ? (
+          <section className="stage-next">
+            <span className="stage-label">Next</span>
+            <div className="stage-lyrics next">{resolveTemplateVariables(state.nextText, variables) || 'End of service'}</div>
+            {config.showNotes && nextSlide?.slide.notes ? <div className="stage-notes">{nextSlide.slide.notes}</div> : null}
+          </section>
+        ) : null}
+      </main>
+      )}
+
+      {config.showChords && chords ? (
+        <section className="stage-chords">
+          <div className="stage-chords-head">
+            <strong>Chords</strong>
+            <span>{songKey ? `Key ${songKey}` : 'No key set'}</span>
+          </div>
+          <pre>{chords}</pre>
+        </section>
+      ) : null}
+
+      {state.overlay ? (
+        <div className="stage-message">
+          {state.overlay.title ? <strong>{state.overlay.title}</strong> : null}
+          <span>{state.overlay.text}</span>
+        </div>
+      ) : null}
+      <footer className="stage-foot">
+        <span>{state.total} slides</span>
+        <span>Anthem · self-hosted presentation</span>
+      </footer>
+    </div>
+  );
+}

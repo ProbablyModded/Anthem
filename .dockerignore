@@ -1,0 +1,12 @@
+node_modules
+data
+.git
+.gitignore
+.env
+.env.local
+*.log
+apps/web/dist
+apps/presenter/dist
+apps/presenter/dist-electron
+apps/presenter/release
+release

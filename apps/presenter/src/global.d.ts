@@ -1,0 +1,124 @@
+import type { CachedService, DisplayInfo, PresentationState } from '@anthem/shared';
+
+export interface CachedSummary {
+  serviceId: string;
+  title: string;
+  serviceDate: string;
+  version: number;
+  cachedAt: string;
+}
+
+export interface SyncProgress {
+  phase: 'snapshot' | 'media' | 'done';
+  message: string;
+  current?: number;
+  total?: number;
+}
+
+export interface OutputProfile {
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+  safeArea: boolean;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  hue: number;
+  tintColor: string;
+  tintOpacity: number;
+  edgeBlendLeft: number;
+  edgeBlendRight: number;
+  edgeBlendTop: number;
+  edgeBlendBottom: number;
+  warpEnabled: boolean;
+  warpTopLeftX: number;
+  warpTopLeftY: number;
+  warpTopRightX: number;
+  warpTopRightY: number;
+  warpBottomRightX: number;
+  warpBottomRightY: number;
+  warpBottomLeftX: number;
+  warpBottomLeftY: number;
+}
+
+export interface OscConfig {
+  enabled: boolean;
+  port: number;
+  allowedHosts: string[];
+  status?: string;
+}
+
+export interface PendingRecording {
+  id: string;
+  file: string;
+  size: number;
+  createdAt: string;
+}
+
+export type RemoteCommand = string | { type: string; index?: number; text?: string };
+
+export interface PresenterInfo {
+  version: string;
+  cacheRoot: string;
+  assetBase: string;
+  oscPort?: number;
+  oscEnabled?: boolean;
+  webPort?: number;
+  bundledEditor?: boolean;
+}
+
+export interface AnthemApi {
+  isElectron: boolean;
+  getDisplays: () => Promise<DisplayInfo[]>;
+  sendOsc: (target: { host: string; port: number; address: string; args?: Array<string | number> }) => Promise<boolean>;
+  openOutputs: (
+    displayIds: number[],
+    cleanIds?: number[],
+    profiles?: Record<string, OutputProfile>,
+    soundId?: number | null,
+  ) => Promise<number>;
+  openStage: (displayId: number | null) => Promise<boolean>;
+  openServiceEditor: (payload: {
+    serverUrl: string;
+    token: string;
+    serviceId?: string | null;
+    route?: string | null;
+  }) => Promise<boolean>;
+  closeServiceEditor: () => Promise<boolean>;
+  closeOutputs: () => Promise<boolean>;
+  closeStage: () => Promise<boolean>;
+  openPreview: (displayId: number | null) => Promise<boolean>;
+  closePreview: () => Promise<boolean>;
+  onPreviewClosed: (callback: () => void) => () => void;
+  sendState: (state: PresentationState) => Promise<boolean>;
+  getState: () => Promise<PresentationState | null>;
+  getPresenterStatus: () => Promise<{ outputs: number; stage: boolean; preview?: boolean }>;
+  getInfo: () => Promise<PresenterInfo>;
+  getWebUrls: () => Promise<{ stageUrl: string; remoteUrl: string; key: string }>;
+  getDiagnostics: () => Promise<Record<string, unknown>>;
+  onRemoteCommand: (callback: (command: RemoteCommand) => void) => () => void;
+  syncService: (payload: { serverUrl: string; token: string; serviceId: string }) => Promise<CachedService>;
+  listCached: () => Promise<CachedSummary[]>;
+  loadCached: (serviceId: string) => Promise<CachedService>;
+  removeCached: (serviceId: string) => Promise<boolean>;
+  onPresentationState: (callback: (state: PresentationState) => void) => () => void;
+  onSyncProgress: (callback: (progress: SyncProgress) => void) => () => void;
+  onPresenterState: (callback: (state: { outputs: number; stage: boolean }) => void) => () => void;
+  onDisplaysChanged: (callback: () => void) => () => void;
+  onVideoEnded: (callback: (mediaId: string) => void) => () => void;
+  videoEnded: (mediaId: string) => Promise<boolean>;
+  getOscConfig: () => Promise<OscConfig>;
+  setOscConfig: (config: Partial<OscConfig>) => Promise<OscConfig>;
+  recordingStart: () => Promise<{ id: string; file: string }>;
+  recordingChunk: (id: string, chunk: ArrayBuffer) => Promise<boolean>;
+  recordingFinish: (id: string) => Promise<{ id: string; file: string; size: number } | null>;
+  recordingList: () => Promise<PendingRecording[]>;
+  recordingUpload: (payload: { serverUrl: string; token: string; id: string }) => Promise<unknown>;
+  recordingReveal: () => Promise<string>;
+}
+
+declare global {
+  interface Window {
+    anthem: AnthemApi;
+  }
+}
