@@ -129,7 +129,7 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
   app.get('/api/public', async () => {
     return {
       churchName: settings.get('churchName', 'Anthem Church'),
-      version: '0.1.0',
+      version: '0.2.0',
     };
   });
 

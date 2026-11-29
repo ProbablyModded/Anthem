@@ -38,7 +38,7 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (app) => {
     generatedAt: new Date().toISOString(),
     app: {
       name: 'Anthem',
-      version: '0.1.0',
+      version: '0.2.0',
     },
     runtime: {
       node: process.version,

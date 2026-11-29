@@ -43,7 +43,7 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
       .prepare('SELECT user_name, method, path, status, created_at FROM audit_log ORDER BY created_at DESC LIMIT 12')
       .all() as Array<Record<string, unknown>>;
     return {
-      version: '0.1.0',
+      version: '0.2.0',
       uptimeSeconds: Math.round(process.uptime()),
       memory: {
         rss: memory.rss,
