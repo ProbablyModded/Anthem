@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Film, Image as ImageIcon, Search, Video, X } from 'lucide-react';
 import type { Media } from '@anthem/shared';
+import { builtInBackgroundMedia } from '@anthem/shared';
 import { mediaThumbUrl } from '../api';
 import { Modal } from '../components/ui';
 import {
@@ -15,6 +16,7 @@ import {
 } from '../mediaFilters';
 
 type PickerType = 'all' | 'image' | 'video';
+const BUILT_INS = builtInBackgroundMedia();
 const SORT_VALUES = MEDIA_SORTS.map(([value]) => value);
 
 export function MediaPicker({
@@ -22,6 +24,7 @@ export function MediaPicker({
   media,
   filter,
   title,
+  showBuiltIns = false,
   onSelect,
   onClose,
 }: {
@@ -29,6 +32,8 @@ export function MediaPicker({
   media: Media[];
   filter: 'image' | 'video' | 'any';
   title: string;
+  /** Show the backgrounds that ship with Anthem (stills and motion loops) above the library. */
+  showBuiltIns?: boolean;
   onSelect: (media: Media) => void;
   onClose: () => void;
 }) {
@@ -47,6 +52,15 @@ export function MediaPicker({
     [media, filter],
   );
   const folders = useMemo(() => mediaFolders(usable), [usable]);
+  const builtIns = useMemo(() => {
+    if (!showBuiltIns) return [];
+    const query = search.trim().toLowerCase();
+    return BUILT_INS.filter(
+      (item) =>
+        (filter === 'any' ? type === 'all' || item.kind === type : item.kind === filter) &&
+        (!query || item.originalName.toLowerCase().includes(query)),
+    );
+  }, [showBuiltIns, search, filter, type]);
   const tagList = useMemo(() => mediaTags(usable), [usable]);
 
   const filtered = useMemo(
@@ -141,6 +155,31 @@ export function MediaPicker({
             );
           })}
         </div>
+      ) : null}
+      {builtIns.length > 0 ? (
+        <section className="media-picker-builtins" aria-label="Built-in backgrounds">
+          {(['video', 'image'] as const).map((kind) => {
+            const group = builtIns.filter((item) => item.kind === kind);
+            if (group.length === 0) return null;
+            return (
+              <div key={kind}>
+                <h4 className="media-picker-heading">Built-in {kind === 'video' ? 'motion' : 'images'}</h4>
+                <div className="media-picker-grid">
+                  {group.map((item) => (
+                    <button type="button" className="media-picker-card" key={item.id} onClick={() => onSelect(item)} title={item.originalName}>
+                      <div className="media-picker-thumb">
+                        <img src={mediaThumbUrl(item.id)} alt="" loading="lazy" />
+                        {item.kind === 'video' ? <span className="media-picker-badge">Motion</span> : null}
+                      </div>
+                      <strong>{item.originalName}</strong>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+          <h4 className="media-picker-heading">Your media</h4>
+        </section>
       ) : null}
       {filtered.length === 0 ? (
         <div className="empty-inline">

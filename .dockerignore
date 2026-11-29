@@ -10,3 +10,7 @@ apps/presenter/dist
 apps/presenter/dist-electron
 apps/presenter/release
 release
+.backup
+apps/presenter/web-dist
+apps/presenter/node_modules
+apps/presenter-redesign/node_modules

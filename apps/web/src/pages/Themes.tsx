@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Copy, Image as ImageIcon, Plus, Trash2 } from 'lucide-react';
+import { Copy, Image as ImageIcon, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { Media, Slide, SlideStyle, SlideStyleKind } from '@anthem/shared';
 import {
   FONT_STACKS,
@@ -8,9 +8,11 @@ import {
   createSlide,
   createTextElement,
   defaultStyleText,
+  LABEL_CORNERS,
+  mergeLyricFlow,
 } from '@anthem/shared';
-import { SlideView } from '@anthem/renderer';
-import { api, mediaFileUrl } from '../api';
+import { LyricFlowView, SlideView } from '@anthem/renderer';
+import { api, mediaFileUrl, mediaThumbUrl, withBuiltInBackgrounds } from '../api';
 import { PageHeader } from '../components/Shell';
 import { Field, Spinner, useToast } from '../components/ui';
 import { useAuth } from '../auth';
@@ -54,7 +56,7 @@ export function Themes() {
   const { user } = useAuth();
   const { notify } = useToast();
   const canEdit = user?.role !== 'viewer';
-  const { styles, loading, reload } = useSlideStyles();
+  const { styles, loading, reload, builtInState } = useSlideStyles();
   const customFonts = useCustomFonts();
   const [kind, setKind] = useState<SlideStyleKind>('theme');
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -70,7 +72,8 @@ export function Themes() {
   }, []);
 
   const visible = styles.filter((style) => style.kind === kind);
-  const mediaById = useMemo(() => new Map(media.map((item) => [item.id, item])), [media]);
+  // Theme backgrounds can use library media or the built-in backgrounds.
+  const mediaById = useMemo(() => new Map(withBuiltInBackgrounds(media).map((item) => [item.id, item])), [media]);
 
   useEffect(() => {
     if (!draft && visible[0]) setDraft(structuredClone(visible[0]));
@@ -103,7 +106,7 @@ export function Themes() {
   };
 
   const save = async () => {
-    if (!draft || draft.builtIn) return;
+    if (!draft) return;
     setBusy(true);
     try {
       const data = draft.id
@@ -121,7 +124,8 @@ export function Themes() {
   };
 
   const remove = async () => {
-    if (!draft?.id || draft.builtIn || !window.confirm(`Delete “${draft.name}”? Slides already styled with it keep their look.`)) return;
+    const note = draft?.builtIn ? ' You can bring built-in themes back with “Restore built-in themes”.' : '';
+    if (!draft?.id || !window.confirm(`Delete “${draft.name}”? Slides already styled with it keep their look.${note}`)) return;
     try {
       await api(`/api/themes/${draft.id}`, { method: 'DELETE' });
       const next = await reload();
@@ -133,9 +137,23 @@ export function Themes() {
     }
   };
 
+  const restoreBuiltIns = async () => {
+    if (!window.confirm('Restore the built-in themes as shipped? Your edits to them are undone and deleted ones come back.')) return;
+    try {
+      await api('/api/themes/restore-built-ins', { method: 'POST' });
+      const next = await reload();
+      if (draft?.builtIn) setDraft(structuredClone(next.find((style) => style.id === draft.id) ?? next[0] ?? null));
+      setDirty(false);
+      notify('Built-in themes restored.', 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not restore the built-in themes.', 'error');
+    }
+  };
+
   if (loading) return <div className="page"><Spinner label="Loading themes…" /></div>;
 
-  const locked = !canEdit || Boolean(draft?.builtIn);
+  const builtInsChanged = builtInState.deleted.length > 0 || Object.keys(builtInState.overrides).length > 0;
+  const locked = !canEdit;
   const preview = draft ? sampleSlide(draft) : null;
   const fonts = [...FONT_STACKS, ...customFonts.map((font) => ({ label: font.name, value: `"${font.name}", sans-serif` }))];
   const background = draft?.background ?? null;
@@ -149,6 +167,11 @@ export function Themes() {
         actions={
           canEdit ? (
             <div className="button-row">
+              {builtInsChanged ? (
+                <button type="button" className="button ghost" onClick={() => void restoreBuiltIns()} title="Undo edits to the built-in themes and bring deleted ones back">
+                  <RotateCcw size={16} /> Restore built-in themes
+                </button>
+              ) : null}
               <button type="button" className="button ghost" onClick={() => create('template')}>
                 <Plus size={16} /> New template
               </button>
@@ -193,12 +216,24 @@ export function Themes() {
               className={`theme-list-row ${draft?.id === style.id ? 'active' : ''}`}
               onClick={() => choose(style)}
             >
-              <span className="theme-list-swatch" style={{ background: style.background?.type === 'color' ? style.background.color : style.background?.type === 'gradient' ? `linear-gradient(${style.background.angle}deg, ${style.background.start}, ${style.background.end})` : '#334155' }}>
+              <span
+                className="theme-list-swatch"
+                style={{
+                  background:
+                    style.background?.type === 'color'
+                      ? style.background.color
+                      : style.background?.type === 'gradient'
+                        ? `linear-gradient(${style.background.angle}deg, ${style.background.start}, ${style.background.end})`
+                        : style.background?.type === 'media'
+                          ? `#334155 url("${mediaThumbUrl(style.background.mediaId)}") center / cover`
+                          : '#334155',
+                }}
+              >
                 <i style={{ color: style.text.color, fontFamily: style.text.fontFamily }}>Aa</i>
               </span>
               <span>
                 <strong>{style.name}</strong>
-                <small>{style.builtIn ? 'Built in' : style.kind === 'template' ? 'Template' : style.background?.type === 'media' ? 'Image/video background' : 'Theme'}</small>
+                <small>{style.builtIn ? (style.customized ? 'Built in (edited)' : 'Built in') : style.kind === 'template' ? 'Template' : style.background?.type === 'media' ? 'Image/video background' : 'Theme'}</small>
               </span>
             </button>
           ))}
@@ -206,16 +241,14 @@ export function Themes() {
 
         {draft && preview ? (
           <section className="panel themes-editor">
-            <div className="themes-preview">
-              <SlideView slide={preview} resolveMedia={(id) => (mediaById.has(id) ? mediaFileUrl(id) : undefined)} resolveMediaKind={(id) => mediaById.get(id)?.kind} preview />
+            <div className="themes-preview" style={{ position: 'relative' }}>
+              {draft.lyricFlow?.enabled ? <LyricFlowPreview draft={draft} /> : null}
+              <SlideView slide={draft.lyricFlow?.enabled ? { ...preview, elements: [] } : preview} resolveMedia={(id) => (mediaById.has(id) ? mediaFileUrl(id) : undefined)} resolveMediaKind={(id) => mediaById.get(id)?.kind} preview />
             </div>
             {draft.builtIn ? (
-              <div className="conflict-banner">
-                <span>Built-in themes can't be edited here. Duplicate it to make your own version.</span>
-                <button type="button" className="button small" onClick={() => create('theme', draft)} disabled={!canEdit}>
-                  <Copy size={14} /> Duplicate
-                </button>
-              </div>
+              <p className="muted" style={{ fontSize: 12, margin: 0 }}>
+                Built-in theme{draft.customized ? ' (edited)' : ''}. Changes are saved for your church; “Restore built-in themes” puts it back as shipped.
+              </p>
             ) : null}
 
             <fieldset disabled={locked} className="themes-form">
@@ -369,6 +402,36 @@ export function Themes() {
                   <label><input type="checkbox" checked={draft.text.italic} onChange={(event) => editText({ italic: event.target.checked })} /> Italic</label>
                   <label><input type="checkbox" checked={draft.text.uppercase} onChange={(event) => editText({ uppercase: event.target.checked })} /> ALL CAPS</label>
                   <label><input type="checkbox" checked={draft.showLabel} onChange={(event) => edit({ showLabel: event.target.checked })} /> Show section label</label>
+                  <label title="Song lyrics and scripture show the current lines on top and the next lines below; advancing flows them up">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.lyricFlow?.enabled)}
+                      onChange={(event) => edit({ lyricFlow: { ...mergeLyricFlow(draft.lyricFlow), enabled: event.target.checked } })}
+                    />{' '}
+                    Present lyrics with Lyric Flow
+                  </label>
+                  {draft.lyricFlow?.enabled ? (
+                    <div className="grid-3">
+                      <Field label={`Current size (${draft.lyricFlow.currentSize}px)`}>
+                        <input type="range" min={40} max={140} value={draft.lyricFlow.currentSize} onChange={(event) => edit({ lyricFlow: { ...draft.lyricFlow!, currentSize: Number(event.target.value), upcomingSize: Math.min(draft.lyricFlow!.upcomingSize, Number(event.target.value)) } })} />
+                      </Field>
+                      <Field label={`Upcoming size (${Math.round((draft.lyricFlow.upcomingSize / draft.lyricFlow.currentSize) * 100)}%)`}>
+                        <input type="range" min={20} max={draft.lyricFlow.currentSize} value={draft.lyricFlow.upcomingSize} onChange={(event) => edit({ lyricFlow: { ...draft.lyricFlow!, upcomingSize: Number(event.target.value) } })} />
+                      </Field>
+                      <Field label={`Upcoming opacity (${Math.round(draft.lyricFlow.upcomingOpacity * 100)}%)`}>
+                        <input type="range" min={0.1} max={1} step={0.05} value={draft.lyricFlow.upcomingOpacity} onChange={(event) => edit({ lyricFlow: { ...draft.lyricFlow!, upcomingOpacity: Number(event.target.value) } })} />
+                      </Field>
+                    </div>
+                  ) : null}
+                  {draft.showLabel ? (
+                    <label className="inline-controls" title="Where the section label (VERSE 1, the scripture reference) sits">
+                      Label corner
+                      <select value={draft.labelPosition ?? ''} onChange={(event) => edit({ labelPosition: (event.target.value || undefined) as Draft['labelPosition'] })}>
+                        <option value="">Leave as is</option>
+                        {LABEL_CORNERS.map((corner) => <option key={corner.id} value={corner.id}>{corner.name}</option>)}
+                      </select>
+                    </label>
+                  ) : null}
                   <label>
                     Label color <input type="color" value={draft.accent.startsWith('#') ? draft.accent.slice(0, 7) : '#7dd3fc'} onChange={(event) => edit({ accent: event.target.value })} />
                   </label>
@@ -377,7 +440,7 @@ export function Themes() {
             </fieldset>
 
             <div className="themes-actions">
-              {!draft.builtIn && draft.id && canEdit ? (
+              {draft.id && canEdit ? (
                 <button type="button" className="button danger-ghost" onClick={() => void remove()}>
                   <Trash2 size={15} /> Delete
                 </button>
@@ -387,7 +450,7 @@ export function Themes() {
                   <Copy size={15} /> Duplicate
                 </button>
               ) : null}
-              {canEdit && !draft.builtIn ? (
+              {canEdit ? (
                 <button type="button" className="button primary" onClick={() => void save()} disabled={busy || !dirty}>
                   {busy ? 'Saving…' : dirty ? 'Save' : 'Saved'}
                 </button>
@@ -405,6 +468,7 @@ export function Themes() {
         open={pickerOpen}
         media={media}
         filter="any"
+        showBuiltIns
         title="Choose a theme background"
         onClose={() => setPickerOpen(false)}
         onSelect={(item) => {
@@ -415,5 +479,33 @@ export function Themes() {
         }}
       />
     </div>
+  );
+}
+
+const PREVIEW_LYRICS = [
+  ['Amazing grace, how sweet the sound', 'That saved a wretch like me'],
+  ['I once was lost, but now am found', 'Was blind, but now I see'],
+  ["'Twas grace that taught my heart to fear", 'And grace my fears relieved'],
+  ['How precious did that grace appear', 'The hour I first believed'],
+].map((lines) => lines.join(String.fromCharCode(10))).map((text, index) => ({ key: String(index), text }));
+
+/** The theme's Lyric Flow, stepping through a sample song (same renderer as the presenter). */
+function LyricFlowPreview({ draft }: { draft: SlideStyle }) {
+  const [current, setCurrent] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setCurrent((value) => (value + 1) % PREVIEW_LYRICS.length), 2200);
+    return () => window.clearInterval(timer);
+  }, []);
+  const settings = useMemo(() => mergeLyricFlow(draft.lyricFlow), [draft.lyricFlow]);
+  return (
+    <LyricFlowView
+      blocks={PREVIEW_LYRICS}
+      current={current}
+      settings={settings}
+      fontFamily={draft.text.fontFamily}
+      fontWeight={draft.text.fontWeight}
+      color={draft.text.color}
+      style={{ zIndex: 2 }}
+    />
   );
 }

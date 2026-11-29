@@ -1,10 +1,13 @@
 import type * as React from 'react';
+import { useState } from 'react';
 import {
   AlignCenter,
   AlignLeft,
   AlignRight,
   ArrowDown,
   ArrowUp,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Image as ImageIcon,
   Trash2,
@@ -21,7 +24,7 @@ import type {
   TextElement,
 } from '@anthem/shared';
 import { Trash2 as TrashIcon } from 'lucide-react';
-import { FONT_STACKS, getThemes } from '@anthem/shared';
+import { FONT_STACKS, LABEL_CORNERS, getBuiltInStyleState, getThemes, isSectionLabelElement, slideInheritsBackground } from '@anthem/shared';
 import { mediaThumbUrl } from '../api';
 
 interface InspectorProps {
@@ -218,17 +221,11 @@ function SlideSettings({
           <span>Carry over previous background</span>
           <input
             type="checkbox"
-            checked={Boolean(slide.inheritBackground)}
+            checked={slideInheritsBackground(slide)}
             onChange={(event) => onSlideChange({ inheritBackground: event.target.checked })}
             disabled={readOnly}
           />
         </label>
-        {slide.inheritBackground ? (
-          <p className="muted" style={{ fontSize: 11, margin: '0 0 6px' }}>
-            This slide shows the item's background, or the last background before it. Choosing a background below
-            gives this slide its own.
-          </p>
-        ) : null}
         <div className="segmented">
           <button
             type="button"
@@ -373,7 +370,7 @@ function SlideSettings({
 
       <InspectorSection title="Theme">
         <div className="theme-row">
-          {getThemes().map((theme) => (
+          {getThemes().filter((theme) => !getBuiltInStyleState().deleted.includes(theme.id)).map((theme) => (
             <button
               type="button"
               key={theme.id}
@@ -401,6 +398,34 @@ function SlideSettings({
             disabled={readOnly}
           />
         </Field>
+        {slide.elements.some((element) => isSectionLabelElement(slide, element)) ? (
+          <Field label="Section label position">
+            <div className="segmented label-corner-picker" role="group" aria-label="Section label corner">
+              <button
+                type="button"
+                className={!slide.labelPosition ? 'active' : ''}
+                onClick={() => onSlideChange({ labelPosition: undefined })}
+                disabled={readOnly}
+                title="Where it is now (drag it on the canvas)"
+              >
+                Free
+              </button>
+              {LABEL_CORNERS.map((corner) => (
+                <button
+                  type="button"
+                  key={corner.id}
+                  className={slide.labelPosition === corner.id ? 'active' : ''}
+                  onClick={() => onSlideChange({ labelPosition: corner.id })}
+                  disabled={readOnly}
+                  title={corner.name}
+                  aria-label={corner.name}
+                >
+                  {corner.id === 'top-left' ? '↖' : corner.id === 'top-right' ? '↗' : corner.id === 'bottom-left' ? '↙' : '↘'}
+                </button>
+              ))}
+            </div>
+          </Field>
+        ) : null}
         <SelectField
           label="Transition"
           value={slide.transition}
@@ -876,11 +901,46 @@ function GeometrySection({
   );
 }
 
+const COLLAPSED_KEY = 'anthem.inspector.collapsed';
+
+function readCollapsed(): Record<string, boolean> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '{}') as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** A titled inspector group; click the header to collapse or expand it (remembered per section). */
 function InspectorSection({ title, children }: { title: string; children: React.ReactNode }) {
+  const [collapsed, setCollapsed] = useState(() => Boolean(readCollapsed()[title]));
+  const bodyId = `inspector-section-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  function toggle() {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      const saved = readCollapsed();
+      if (next) saved[title] = true;
+      else delete saved[title];
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify(saved));
+    } catch {
+      // Not saved; the section still toggles for this session.
+    }
+  }
   return (
-    <section className="inspector-section">
-      <h4>{title}</h4>
-      <div className="inspector-section-body">{children}</div>
+    <section className={collapsed ? 'inspector-section collapsed' : 'inspector-section'}>
+      <h4>
+        <button type="button" className="inspector-section-toggle" onClick={toggle} aria-expanded={!collapsed} aria-controls={bodyId}>
+          {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+          <span>{title}</span>
+        </button>
+      </h4>
+      {collapsed ? null : (
+        <div className="inspector-section-body" id={bodyId}>
+          {children}
+        </div>
+      )}
     </section>
   );
 }

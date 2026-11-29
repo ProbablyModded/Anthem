@@ -7,6 +7,7 @@ import {
   useState,
   type CSSProperties,
   type ReactNode,
+  type MouseEvent as ReactMouseEvent,
   type RefObject,
 } from 'react';
 import type {
@@ -17,7 +18,7 @@ import type {
   TemplateVariables,
   TextElement,
 } from '@anthem/shared';
-import { SLIDE_HEIGHT, SLIDE_WIDTH, resolveTemplateVariables } from '@anthem/shared';
+import { SLIDE_HEIGHT, SLIDE_WIDTH, positionSectionLabel, resolveTemplateVariables } from '@anthem/shared';
 
 export type MediaResolver = (mediaId: string) => string | undefined;
 export type MediaKindResolver = (mediaId: string) => MediaKind | undefined;
@@ -845,7 +846,7 @@ export function SlideView({
         >
           {backgroundNode}
           {animate ? <AnimationKeyframes /> : null}
-          {slide.elements.map((element) => (
+          {positionSectionLabel(slide).map((element) => (
             <ElementView
               key={element.id}
               element={element}
@@ -895,6 +896,8 @@ export function SlideThumbnail({
   selected,
   onClick,
   label,
+  labelColor,
+  onLabelContextMenu,
 }: {
   slide: Slide;
   resolveMedia?: MediaResolver;
@@ -902,6 +905,9 @@ export function SlideThumbnail({
   selected?: boolean;
   onClick?: () => void;
   label?: string;
+  /** Section color (song groups): the label shows as a colored chip. */
+  labelColor?: string;
+  onLabelContextMenu?: (event: ReactMouseEvent) => void;
 }) {
   return (
     <button
@@ -913,7 +919,16 @@ export function SlideThumbnail({
       <div className="anthem-thumb-frame">
         <SlideView slide={slide} resolveMedia={resolveMedia} resolveMediaKind={resolveMediaKind} preview />
       </div>
-      {label ? <span className="anthem-thumb-label">{label}</span> : null}
+      {label ? (
+        <span
+          className={labelColor ? 'anthem-thumb-label has-color' : 'anthem-thumb-label'}
+          style={labelColor ? { ['--section-color' as string]: labelColor } : undefined}
+          onContextMenu={onLabelContextMenu}
+        >
+          {label}
+        </span>
+      ) : null}
     </button>
   );
 }
+export { LyricFlowView, type LyricFlowBlock } from './LyricFlow';

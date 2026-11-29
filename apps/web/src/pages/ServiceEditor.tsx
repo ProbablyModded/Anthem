@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -6,16 +7,31 @@ import {
 } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
+  AlignLeft,
   ArrowLeft,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
+  CornerDownRight,
+  Ellipsis,
   Film,
   FileText,
+  FileUp,
+  Grid3x3,
   History,
   Image as ImageIcon,
+  LayoutTemplate,
+  Magnet,
+  Maximize,
   MessageSquare,
+  Pause,
+  Pencil,
+  Play,
+  ZoomIn,
+  ZoomOut,
+  Shapes,
+  Wallpaper,
   Music2,
   Plus,
   Printer,
@@ -46,6 +62,7 @@ import type {
   Song,
   SongArrangement,
   SongGroup,
+  DefaultContentTemplates,
 } from '@anthem/shared';
 import {
   createImageElement,
@@ -56,18 +73,22 @@ import {
   newId,
   reflowScriptureSlides,
   resolveSlideBackgrounds,
+  slideInheritsBackground,
   arrangeSongSlides,
   currentGroupOrder,
   slideGroups,
   songItemFromText,
   songItemToText,
   applySlideStyle,
+  captureSlideStyle,
+  isSectionLabelElement,
+  positionSectionLabel,
   findSlideStyle,
   itemBackground,
   scriptureTextElement,
   slideText,
 } from '@anthem/shared';
-import { api, ApiError, formatDate, formatDateTime, mediaFileUrl, mediaThumbUrl } from '../api';
+import { api, ApiError, formatDate, formatDateTime, mediaFileUrl, mediaThumbUrl, withBuiltInBackgrounds } from '../api';
 import { useAuth } from '../auth';
 import { Field, Modal, Spinner, useToast } from '../components/ui';
 import { SlideCanvas } from '../editor/SlideCanvas';
@@ -76,6 +97,7 @@ import { Filmstrip } from '../editor/Filmstrip';
 import { AddItemDialog } from '../editor/AddItemDialog';
 import { MediaPicker } from '../editor/MediaPicker';
 import { ArrangementEditor } from '../editor/ArrangementEditor';
+import { ColumnResizeHandle, useColumnWidth } from '../editor/ColumnResize';
 import { useSlideStyles } from '../slideStyles';
 import { CommentsPanel } from '../editor/CommentsPanel';
 import { useCustomFonts } from '../fonts';
@@ -99,13 +121,15 @@ interface ServiceVersion {
   slideCount: number;
 }
 
-const READY_CHECKS = [
-  { id: 'songs', label: 'Songs, keys, and arrangements reviewed' },
-  { id: 'slides', label: 'Slides and lyrics checked for typos' },
-  { id: 'media', label: 'Images and videos tested' },
-  { id: 'team', label: 'Team comments resolved' },
-  { id: 'booth', label: 'Booth computer has the latest published service' },
-];
+/** Whether a slide moves: a video background or video image, or any element entrance animation. */
+function slideHasMotion(slide: Slide, kindOf: (mediaId: string) => string | undefined): boolean {
+  if (slide.background.type === 'media' && kindOf(slide.background.mediaId) === 'video') return true;
+  return slide.elements.some(
+    (element) =>
+      (element.animation && element.animation.type !== 'none') ||
+      (element.type === 'image' && Boolean(element.mediaId) && kindOf(element.mediaId) === 'video'),
+  );
+}
 
 interface OfflineServiceCache extends ServiceResponse {
   songs: Song[];
@@ -138,6 +162,37 @@ function writeOfflineCache(serviceId: string, value: Omit<OfflineServiceCache, '
   } catch {
     // Local storage can be full or disabled; online saving still works.
   }
+}
+
+type StyleScope = 'slide' | 'item' | 'type' | 'service';
+type TemplateItemType = 'song' | 'scripture' | 'slides' | 'media';
+/** One undo step: the current item's slides, or a restyle across several items. */
+type HistoryEntry = Slide[] | { bulk: Record<string, Slide[]> };
+
+const TEMPLATE_TYPE_LABELS: Record<TemplateItemType, string> = {
+  song: 'songs',
+  scripture: 'scripture readings',
+  slides: 'slide items',
+  media: 'media items',
+};
+
+function templateTypeLabel(type: string): string {
+  return TEMPLATE_TYPE_LABELS[type as TemplateItemType] ?? 'items';
+}
+
+/**
+ * Moving or resizing a section label that is pinned to a corner takes it out of the corner:
+ * the label keeps where it is drawn now and the slide's corner setting is cleared.
+ */
+function unpinMovedLabel(slide: Slide, patches: Map<string, Partial<SlideElement>>): Slide {
+  if (!slide.labelPosition) return slide;
+  const geometry = ['x', 'y', 'width', 'height', 'align'];
+  const movesLabel = slide.elements.some(
+    (element) => isSectionLabelElement(slide, element) && Object.keys(patches.get(element.id) ?? {}).some((key) => geometry.includes(key)),
+  );
+  if (!movesLabel) return slide;
+  const { labelPosition: _released, ...rest } = slide;
+  return { ...rest, elements: positionSectionLabel(slide) };
 }
 
 function readPendingDrafts(serviceId: string): ServiceItem[] {
@@ -186,6 +241,18 @@ export function ServiceEditor() {
   const [items, setItems] = useState<ServiceItem[]>([]);
   const [comments, setComments] = useState<Comment[]>([]);
   const [approvals, setApprovals] = useState<ServiceApproval[]>([]);
+  // Settings → "Require sign-off for changes". Off (the default) hides sign-off entirely.
+  const [signoffRequired, setSignoffRequired] = useState(false);
+  // Settings: the default content template for each item type (song, scripture…).
+  const [defaultTemplates, setDefaultTemplates] = useState<DefaultContentTemplates>({});
+  useEffect(() => {
+    api<{ settings: { requireSignoff?: boolean; defaultContentTemplates?: DefaultContentTemplates } }>('/api/settings')
+      .then((data) => {
+        setSignoffRequired(Boolean(data.settings.requireSignoff));
+        setDefaultTemplates(data.settings.defaultContentTemplates ?? {});
+      })
+      .catch(() => setSignoffRequired(false));
+  }, []);
   const [songs, setSongs] = useState<Song[]>([]);
   const [media, setMedia] = useState<Media[]>([]);
   const customFonts = useCustomFonts();
@@ -203,10 +270,67 @@ export function ServiceEditor() {
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
-  const { styles: slideStyles } = useSlideStyles();
+  const { styles: slideStyles, reload: reloadSlideStyles } = useSlideStyles();
   const [styleChoice, setStyleChoice] = useState('midnight');
-  const [styleScope, setStyleScope] = useState<'slide' | 'item' | 'service'>('item');
+  const [styleScope, setStyleScope] = useState<StyleScope>('item');
+  // "Save as template" form in the canvas menu.
+  const [templateForm, setTemplateForm] = useState<{ name: string; itemType: TemplateItemType; withBackground: boolean } | null>(null);
+  const [savingContentTemplate, setSavingContentTemplate] = useState(false);
   const [picker, setPicker] = useState<PickerTarget | null>(null);
+  // Canvas zoom: null = fit the stage; otherwise a fraction of the real 1920px slide.
+  const [canvasZoom, setCanvasZoom] = useState<number | null>(null);
+  const [canvasScale, setCanvasScale] = useState(1);
+  const [playMotion, setPlayMotion] = useState(() => {
+    try {
+      return localStorage.getItem('anthem.editor.playMotion') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  function changePlayMotion(value: boolean) {
+    setPlayMotion(value);
+    try {
+      localStorage.setItem('anthem.editor.playMotion', String(value));
+    } catch {
+      // Not saved; applies for this session.
+    }
+  }
+  const zoomCanvasBy = (factor: number) =>
+    setCanvasZoom((current) => Math.min(2, Math.max(0.1, Math.round((current ?? canvasScale) * factor * 100) / 100)));
+  const zoomCanvasByRef = useRef(zoomCanvasBy);
+  zoomCanvasByRef.current = zoomCanvasBy;
+  // Ctrl/⌘ + wheel zooms the canvas. A native, non-passive listener so the browser's own page
+  // zoom doesn't also kick in (React's onWheel is passive and can't prevent it).
+  const stageWheelCleanup = useRef<(() => void) | null>(null);
+  const canvasStageRef = useCallback((node: HTMLDivElement | null) => {
+    stageWheelCleanup.current?.();
+    stageWheelCleanup.current = null;
+    if (!node) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      zoomCanvasByRef.current(event.deltaY < 0 ? 1.1 : 1 / 1.1);
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    stageWheelCleanup.current = () => node.removeEventListener('wheel', onWheel);
+  }, []);
+  // User-resizable side columns (null = the layout's default width).
+  const [leftWidth, setLeftWidth] = useColumnWidth('anthem.editor.leftWidth', 200, 560);
+  const [rightWidth, setRightWidth] = useColumnWidth('anthem.editor.inspectorWidth', 240, 600);
+  const leftColumnRef = useRef<HTMLElement | null>(null);
+  const rightColumnRef = useRef<HTMLElement | null>(null);
+  const bgCueMenuRef = useRef<HTMLDetailsElement | null>(null);
+  const closeBgCueMenu = () => bgCueMenuRef.current?.removeAttribute('open');
+  // Toolbar dropdowns (<details>) close when clicking anywhere else.
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      document.querySelectorAll('details.tool-menu-wrap[open]').forEach((menu) => {
+        if (!menu.contains(event.target as Node)) menu.removeAttribute('open');
+      });
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, []);
   const [historyVersion, setHistoryVersion] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [versions, setVersions] = useState<ServiceVersion[]>([]);
@@ -274,7 +398,9 @@ export function ServiceEditor() {
     () => currentSlide?.elements.filter((element) => selectedElementIds.includes(element.id)) ?? [],
     [currentSlide, selectedElementIds],
   );
-  const mediaById = useMemo(() => new Map(media.map((item) => [item.id, item])), [media]);
+  // Slides can use the built-in backgrounds too, so they resolve like library media.
+  const mediaWithBuiltIns = useMemo(() => withBuiltInBackgrounds(media), [media]);
+  const mediaById = useMemo(() => new Map(mediaWithBuiltIns.map((item) => [item.id, item])), [mediaWithBuiltIns]);
   const mediaBankItems = useMemo(() => {
     const query = mediaBankSearch.trim().toLowerCase();
     return media
@@ -300,8 +426,22 @@ export function ServiceEditor() {
 
   const currentItemRef = useRef<ServiceItem | null>(null);
   currentItemRef.current = currentItem;
-  const pastRef = useRef<Slide[][]>([]);
-  const futureRef = useRef<Slide[][]>([]);
+  // The Style menu starts on the item's own template, else its type's default.
+  // Picked once per item (after the styles load), so saving or applying never jumps the menu.
+  const styleAutoPickRef = useRef('');
+  useEffect(() => {
+    if (!currentItem || currentItem.type === 'note' || slideStyles.length === 0) return;
+    const pickKey = `${currentItem.id}|${JSON.stringify(defaultTemplates)}`;
+    if (styleAutoPickRef.current === pickKey) return;
+    styleAutoPickRef.current = pickKey;
+    const own = typeof currentItem.meta?.contentTemplateId === 'string' ? currentItem.meta.contentTemplateId : '';
+    const preferred = own || defaultTemplates[currentItem.type] || '';
+    if (preferred && slideStyles.some((style) => style.id === preferred)) setStyleChoice(preferred);
+    setTemplateForm(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentItem?.id, defaultTemplates, slideStyles]);
+  const pastRef = useRef<HistoryEntry[]>([]);
+  const futureRef = useRef<HistoryEntry[]>([]);
   const dirtyRef = useRef(false);
   const savingRef = useRef(false);
   const conflictRef = useRef(false);
@@ -433,8 +573,19 @@ export function ServiceEditor() {
     setSlideTextDirty(false);
   }, [currentItem?.id]);
 
+  // Text view edits apply automatically ~500ms after typing stops. The textarea shows the
+  // draft (not text regenerated from the slides), so applying never moves the cursor.
+  const pendingTextCommitRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    if (!slideTextMode || !slideTextDirty) return;
+    const timer = window.setTimeout(() => pendingTextCommitRef.current(), 500);
+    return () => window.clearTimeout(timer);
+  }, [slideTextDraft, slideTextDirty, slideTextMode]);
+
   useEffect(() => {
     return () => {
+      // Leaving the page: apply unapplied text edits first, so the save below includes them.
+      pendingTextCommitRef.current();
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       if (dirtyRef.current) void flushSave();
     };
@@ -545,14 +696,28 @@ export function ServiceEditor() {
   }
 
   const unresolvedComments = comments.filter((comment) => !comment.resolved).length;
+  // Sign-offs made after the latest change (only these count when sign-off is required).
+  const freshApprovals = approvals.filter((approval) => approval.createdAt >= service.updatedAt);
   const sortedItems = sortItems(items);
   // What each slide really shows once carried-over and item backgrounds are applied.
   const resolvedBackgrounds = new Map<string, Slide['background']>();
-  for (const item of resolveSlideBackgrounds(sortedItems)) {
-    for (const slide of item.slides) resolvedBackgrounds.set(`${item.id}:${slide.id}`, slide.background);
+  // Background cues, as in the presenter's cue deck: 'cue' starts a new background,
+  // 'inherited' carries the current one forward.
+  const backgroundCues = new Map<string, 'cue' | 'inherited' | null>();
+  {
+    let previousKey = '';
+    for (const item of resolveSlideBackgrounds(sortedItems)) {
+      for (const slide of item.slides) {
+        const key = `${item.id}:${slide.id}`;
+        const backgroundKey = JSON.stringify(slide.background);
+        resolvedBackgrounds.set(key, slide.background);
+        backgroundCues.set(key, slide.inheritBackground ? 'inherited' : backgroundKey !== previousKey ? 'cue' : null);
+        previousKey = backgroundKey;
+      }
+    }
   }
   const displaySlide = (slide: Slide): Slide => {
-    if (!slide.inheritBackground || !currentItem) return slide;
+    if (!slideInheritsBackground(slide) || !currentItem) return slide;
     const background = resolvedBackgrounds.get(`${currentItem.id}:${slide.id}`);
     return background ? { ...slide, background } : slide;
   };
@@ -593,7 +758,8 @@ export function ServiceEditor() {
     const item = currentItemRef.current;
     if (!item) return;
 
-    const snapshot = { title: item.title, slides: item.slides, notes: item.notes };
+    // Meta travels too (item background, song groups, content template), not just the slides.
+    const snapshot = { title: item.title, slides: item.slides, notes: item.notes, meta: item.meta };
     const snapshotKey = JSON.stringify(snapshot);
     dirtyRef.current = false;
     savingRef.current = true;
@@ -610,6 +776,7 @@ export function ServiceEditor() {
               title: item.title,
               slides: item.slides,
               notes: item.notes,
+              meta: item.meta,
               baseUpdatedAt: item.updatedAt,
             },
           },
@@ -618,7 +785,7 @@ export function ServiceEditor() {
         setItems((current) =>
           current.map((entry) => {
             if (entry.id !== item.id) return entry;
-            const localKey = JSON.stringify({ title: entry.title, slides: entry.slides, notes: entry.notes });
+            const localKey = JSON.stringify({ title: entry.title, slides: entry.slides, notes: entry.notes, meta: entry.meta });
             if (localKey === snapshotKey) return data.item;
             return { ...entry, updatedAt: data.item.updatedAt };
           }),
@@ -672,6 +839,7 @@ export function ServiceEditor() {
               title: draft.title,
               slides: draft.slides,
               notes: draft.notes,
+              meta: draft.meta,
               baseUpdatedAt: draft.updatedAt,
             },
           },
@@ -953,12 +1121,15 @@ export function ServiceEditor() {
     applySlides(
       item.slides.map((entry) =>
         entry.id === slide.id
-          ? {
-              ...entry,
-              elements: entry.elements.map((element) =>
-                element.id === elementId ? ({ ...element, ...patch } as SlideElement) : element,
-              ),
-            }
+          ? (() => {
+              const base = unpinMovedLabel(entry, new Map([[elementId, patch]]));
+              return {
+                ...base,
+                elements: base.elements.map((element) =>
+                  element.id === elementId ? ({ ...element, ...patch } as SlideElement) : element,
+                ),
+              };
+            })()
           : entry,
       ),
     );
@@ -971,13 +1142,16 @@ export function ServiceEditor() {
     applySlides(
       item.slides.map((entry) =>
         entry.id === slide.id
-          ? {
-              ...entry,
-              elements: entry.elements.map((element) => {
-                const patch = patches.get(element.id);
-                return patch ? ({ ...element, ...patch } as SlideElement) : element;
-              }),
-            }
+          ? (() => {
+              const base = unpinMovedLabel(entry, patches);
+              return {
+                ...base,
+                elements: base.elements.map((element) => {
+                  const patch = patches.get(element.id);
+                  return patch ? ({ ...element, ...patch } as SlideElement) : element;
+                }),
+              };
+            })()
           : entry,
       ),
     );
@@ -1205,29 +1379,73 @@ export function ServiceEditor() {
     applySlides(next);
   }
 
-  function undo() {
+  /** Steps one history entry back (undo) or forward (redo), recording the opposite step. */
+  function stepHistory(from: HistoryEntry[], to: HistoryEntry[]) {
     const item = currentItemRef.current;
-    const previous = pastRef.current.pop();
-    if (!item || !previous) return;
-    futureRef.current.push(item.slides);
-    setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, slides: previous } : entry)));
-    scheduleSave();
+    const entry = from.pop();
+    if (!item || !entry) return;
+    if (Array.isArray(entry)) {
+      to.push(item.slides);
+      setItems((current) => current.map((existing) => (existing.id === item.id ? { ...existing, slides: entry } : existing)));
+      scheduleSave();
+    } else {
+      // A restyle across several items: put every one of them back in one step.
+      const now: Record<string, Slide[]> = {};
+      for (const existing of items) {
+        if (existing.id in entry.bulk) now[existing.id] = existing.id === item.id ? item.slides : existing.slides;
+      }
+      to.push({ bulk: now });
+      void writeItemSlides(entry.bulk);
+    }
     setSelectedElementId(null);
     setHistoryVersion((value) => value + 1);
+  }
+
+  function undo() {
+    stepHistory(pastRef.current, futureRef.current);
   }
 
   function redo() {
-    const item = currentItemRef.current;
-    const next = futureRef.current.pop();
-    if (!item || !next) return;
-    pastRef.current.push(item.slides);
-    setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, slides: next } : entry)));
-    scheduleSave();
-    setSelectedElementId(null);
-    setHistoryVersion((value) => value + 1);
+    stepHistory(futureRef.current, pastRef.current);
+  }
+
+  /**
+   * Writes new slides (and optionally meta) to several items: the current item locally
+   * (autosaved), the others straight to the server. Returns how many could not be saved.
+   */
+  async function writeItemSlides(
+    slidesById: Record<string, Slide[]>,
+    metaFor?: (item: ServiceItem) => ServiceItem['meta'],
+  ): Promise<number> {
+    const current = currentItemRef.current;
+    const targets = items.filter((entry) => entry.id in slidesById);
+    if (current && current.id in slidesById) {
+      const slides = slidesById[current.id]!;
+      const meta = metaFor ? metaFor(current) : current.meta;
+      setItems((list) => list.map((entry) => (entry.id === current.id ? { ...entry, slides, meta } : entry)));
+      currentItemRef.current = { ...current, slides, meta };
+      scheduleSave();
+    }
+    let failed = 0;
+    for (const entry of targets) {
+      if (entry.id === current?.id) continue;
+      try {
+        const data = await api<{ item: ServiceItem; service: Service }>(`/api/services/${serviceId}/items/${entry.id}`, {
+          method: 'PATCH',
+          body: { slides: slidesById[entry.id], ...(metaFor ? { meta: metaFor(entry) } : {}), baseUpdatedAt: entry.updatedAt },
+        });
+        setItems((list) => list.map((existing) => (existing.id === data.item.id ? data.item : existing)));
+        setService(data.service);
+      } catch {
+        failed += 1;
+      }
+    }
+    if (failed) notify(`${failed} item${failed === 1 ? '' : 's'} could not be updated. Reload and try again.`, 'error');
+    return failed;
   }
 
   function chooseItem(item: ServiceItem) {
+    commitPendingText();
     void flushSave();
     setSelectedItemId(item.id);
     setSelectedSlideId(item.slides[0]?.id ?? null);
@@ -1295,13 +1513,6 @@ export function ServiceEditor() {
     }
   }
 
-  function toggleReadyCheck(checkId: string) {
-    if (!service || !canEdit) return;
-    const checklist = { ...(service.checklist ?? {}), [checkId]: !service.checklist?.[checkId] };
-    setService({ ...service, checklist });
-    void patchService({ checklist });
-  }
-
   function toggleGrid() {
     setShowGrid((current) => {
       const next = !current;
@@ -1322,46 +1533,115 @@ export function ServiceEditor() {
     void applyStyle(themeId, 'slide');
   }
 
-  /** Applies a theme or template to the current slide, the current item, or every item in the service. */
-  async function applyStyle(styleId: string, scope: 'slide' | 'item' | 'service') {
+  /**
+   * Applies a theme or content template to the current slide, every slide in the current item,
+   * every item of the same type (song, scripture…) in the service, or every item. Only styling
+   * changes, never the words, and it is one undo step. The item(s) remember the template.
+   */
+  async function applyStyle(styleId: string, scope: StyleScope) {
     const style = findSlideStyle(styleId);
     const item = currentItemRef.current;
-    if (!style) return;
+    if (!style || !item) return;
     const restyle = (slides: Slide[]) => slides.map((slide) => applySlideStyle(slide, style));
     if (scope === 'slide') {
-      const slide = item?.slides.find((entry) => entry.id === currentSlide?.id);
-      if (!item || !slide) return;
+      const slide = item.slides.find((entry) => entry.id === currentSlide?.id);
+      if (!slide) return;
       applySlides(item.slides.map((entry) => (entry.id === slide.id ? applySlideStyle(entry, style) : entry)));
       return;
     }
-    if (item && item.type !== 'note') applySlides(restyle(item.slides));
-    if (scope === 'item') {
-      notify(`${style.name} applied to ${item?.title ?? 'this item'}.`, 'success');
+    const targets =
+      scope === 'item'
+        ? [item].filter((entry) => entry.type !== 'note')
+        : items.filter(
+            (entry) =>
+              entry.type !== 'note' &&
+              entry.slides.length > 0 &&
+              (scope === 'type'
+                ? entry.type === item.type
+                : // Whole service: media items keep their own picture backgrounds unless this is a template.
+                  entry.id === item.id || style.kind === 'template' || entry.type !== 'media'),
+          );
+    if (targets.length === 0) return;
+    const before: Record<string, Slide[]> = {};
+    const after: Record<string, Slide[]> = {};
+    for (const entry of targets) {
+      const live = entry.id === item.id ? item : entry;
+      before[entry.id] = live.slides;
+      after[entry.id] = restyle(live.slides);
+    }
+    pastRef.current.push(scope === 'item' ? item.slides : { bulk: before });
+    if (pastRef.current.length > 80) pastRef.current.shift();
+    futureRef.current = [];
+    lastHistoryAtRef.current = Date.now();
+    setHistoryVersion((value) => value + 1);
+    const failed = await writeItemSlides(after, (entry) => ({ ...entry.meta, contentTemplateId: style.id }));
+    if (failed) return;
+    const where =
+      scope === 'item'
+        ? item.title || 'this item'
+        : scope === 'type'
+          ? `${targets.length} ${templateTypeLabel(item.type)} in this service`
+          : 'the whole service';
+    notify(`${style.name} applied to ${where}.`, 'success');
+  }
+
+  /** Saves the current slide's text styling (and optionally its background) as a content template. */
+  async function saveContentTemplate() {
+    const item = currentItemRef.current;
+    const slide = item?.slides.find((entry) => entry.id === currentSlide?.id);
+    if (!item || !slide || !templateForm) return;
+    const inherited = slideInheritsBackground(slide) ? itemBackground(item.meta) : null;
+    const captured = captureSlideStyle(inherited ? { ...slide, background: inherited } : slide, {
+      name: templateForm.name,
+      itemType: templateForm.itemType,
+      includeBackground: templateForm.withBackground,
+      preferElementId: selectedElementId,
+    });
+    if (!captured) {
+      notify('This slide has no text to save as a template.', 'error');
       return;
     }
-    // Whole service: media items keep their own picture backgrounds unless this is a template.
-    const others = items.filter(
-      (entry) => entry.id !== item?.id && entry.type !== 'note' && entry.slides.length > 0 && (style.kind === 'template' || entry.type !== 'media'),
-    );
-    let failed = 0;
-    for (const entry of others) {
-      try {
-        const data = await api<{ item: ServiceItem; service: Service }>(`/api/services/${serviceId}/items/${entry.id}`, {
-          method: 'PATCH',
-          body: { slides: restyle(entry.slides), baseUpdatedAt: entry.updatedAt },
-        });
-        setItems((current) => current.map((existing) => (existing.id === data.item.id ? data.item : existing)));
-        setService(data.service);
-      } catch {
-        failed += 1;
+    setSavingContentTemplate(true);
+    try {
+      const data = await api<{ style: { id: string; name: string } }>('/api/themes', { method: 'POST', body: captured });
+      await reloadSlideStyles();
+      setStyleChoice(data.style.id);
+      // The item it was made from now uses it.
+      if (templateForm.itemType === item.type) {
+        const meta = { ...item.meta, contentTemplateId: data.style.id };
+        setItems((list) => list.map((entry) => (entry.id === item.id ? { ...entry, meta } : entry)));
+        currentItemRef.current = { ...item, meta };
+        scheduleSave();
       }
+      setTemplateForm(null);
+      notify(`Saved the template "${data.style.name}".`, 'success');
+    } catch (caught) {
+      notify(caught instanceof Error ? caught.message : 'Could not save the template.', 'error');
+    } finally {
+      setSavingContentTemplate(false);
     }
-    notify(
-      failed
-        ? `${style.name} applied, but ${failed} item${failed === 1 ? '' : 's'} could not be updated. Reload and try again.`
-        : `${style.name} applied to the whole service.`,
-      failed ? 'error' : 'success',
-    );
+  }
+
+  /** Admins: makes a template the default for new items of a type (or clears it). */
+  async function setDefaultTemplate(type: TemplateItemType, styleId: string | null) {
+    const next = { ...defaultTemplates };
+    if (styleId) next[type] = styleId;
+    else delete next[type];
+    try {
+      const data = await api<{ settings: { defaultContentTemplates?: DefaultContentTemplates } }>('/api/settings', {
+        method: 'PUT',
+        body: { defaultContentTemplates: next },
+      });
+      setDefaultTemplates(data.settings.defaultContentTemplates ?? next);
+      notify(
+        styleId
+          ? `New ${templateTypeLabel(type)} will use ${findSlideStyle(styleId)?.name ?? 'this template'}.`
+          : `New ${templateTypeLabel(type)} no longer get a default template.`,
+        'success',
+      );
+    } catch (caught) {
+      notify(caught instanceof Error ? caught.message : 'Could not change the default template.', 'error');
+    }
   }
   function handlePickedMedia(item: Media) {
     if (!picker) return;
@@ -1449,6 +1729,7 @@ export function ServiceEditor() {
     const isPptx = /\.pptx$/i.test(file.name);
     setImportingPdf(true);
     try {
+      commitPendingText();
       await flushSave();
       const form = new FormData();
       form.append('file', file);
@@ -1717,9 +1998,23 @@ export function ServiceEditor() {
     }
   }
 
+  /** Opens the publish dialog; with sign-off required, first refresh which sign-offs are current. */
+  async function openPublish() {
+    setPublishOpen(true);
+    if (!signoffRequired) return;
+    try {
+      const data = await api<ServiceResponse>(`/api/services/${serviceId}`);
+      setService((current) => (current ? { ...current, updatedAt: data.service.updatedAt, version: data.service.version } : current));
+      setApprovals(data.approvals ?? []);
+    } catch {
+      // Keep what we have; the server still checks sign-off when publishing.
+    }
+  }
+
   async function toggleApproval() {
-    if (!user) return;
-    const mine = approvals.find((approval) => approval.userId === user.id);
+    if (!user || !service) return;
+    // A sign-off from before the latest changes doesn't count; pressing again renews it.
+    const mine = approvals.find((approval) => approval.userId === user.id && approval.createdAt >= service.updatedAt);
     try {
       if (mine) {
         await api(`/api/services/${serviceId}/approvals`, { method: 'DELETE' });
@@ -1842,26 +2137,33 @@ export function ServiceEditor() {
     setSlideTextMode(true);
   }
 
-  function applyPlainTextMode() {
+  /**
+   * Applies the text view's draft to the current item's slides, the same way the old
+   * "Apply text" button did (same parsing, undo step, autosave). It runs automatically:
+   * debounced while typing, and right away when leaving text view, switching items or
+   * leaving the page. Empty text is never applied (the slides are left as they were).
+   * Returns false when nothing was applied.
+   */
+  function commitPlainText(draft = slideTextDraft): boolean {
     const item = currentItemRef.current;
-    if (!item) return;
+    if (!item || !canEdit) return false;
+    // Keep the selected slide when it still exists; otherwise select the first one.
+    const keepSelection = (slides: Slide[]) =>
+      setSelectedSlideId((current) => (slides.some((slide) => slide.id === current) ? current : (slides[0]?.id ?? null)));
     if (item.type === 'song') {
-      const result = songItemFromText(slideTextDraft, item.slides, itemGroups(item));
-      if (result.slides.length === 0) {
-        notify('Add some lyrics before applying.', 'error');
-        return;
-      }
+      const result = songItemFromText(draft, item.slides, itemGroups(item));
+      if (result.slides.length === 0) return false;
       pushHistory();
+      const meta = { ...item.meta, songGroups: result.groups };
       setItems((current) =>
-        current.map((entry) =>
-          entry.id === item.id ? { ...entry, slides: result.slides, meta: { ...entry.meta, songGroups: result.groups } } : entry,
-        ),
+        current.map((entry) => (entry.id === item.id ? { ...entry, slides: result.slides, meta: { ...entry.meta, songGroups: result.groups } } : entry)),
       );
-      setSelectedSlideId(result.slides[0]?.id ?? null);
+      // Update the ref now so an immediate save (switching item, leaving the page) includes the edit.
+      currentItemRef.current = { ...item, slides: result.slides, meta };
+      keepSelection(result.slides);
       setSlideTextDirty(false);
-      setSlideTextMode(false);
       scheduleSave();
-      return;
+      return true;
     }
     const parseBlocks = (value: string) => {
       const blocks: Array<{ label: string; lines: string[] }> = [];
@@ -1900,11 +2202,8 @@ export function ServiceEditor() {
       return blocks;
     };
 
-    const blocks = parseBlocks(slideTextDraft);
-    if (blocks.length === 0) {
-      notify('Add some slide text before applying.', 'error');
-      return;
-    }
+    const blocks = parseBlocks(draft);
+    if (blocks.length === 0) return false;
 
     const template = item.slides[0] ?? createSlide('midnight');
     const nextSlides = blocks.map((block, blockIndex) => {
@@ -1966,12 +2265,28 @@ export function ServiceEditor() {
     });
 
     applySlides(nextSlides);
-    setSelectedSlideId(nextSlides[0]?.id ?? null);
+    currentItemRef.current = { ...item, slides: nextSlides };
+    keepSelection(nextSlides);
     setSelectedElementId(null);
-    setSlideTextMode(false);
     setSlideTextDirty(false);
-    notify(`${nextSlides.length} slide${nextSlides.length === 1 ? '' : 's'} updated from text.`, 'success');
+    return true;
   }
+
+  /** Applies any unapplied text-view edits now (before leaving text view or the item). */
+  function commitPendingText() {
+    if (!slideTextMode || !slideTextDirty) return;
+    if (!commitPlainText()) notify('The text view is empty, so the slides were left unchanged.', 'info');
+  }
+
+  /** Back to the slide (Design) view, keeping the text edits. */
+  function leaveTextMode() {
+    commitPendingText();
+    setSlideTextMode(false);
+  }
+  // The debounce timer and page-unmount cleanup always call the latest version.
+  pendingTextCommitRef.current = () => {
+    if (slideTextMode && slideTextDirty) commitPlainText();
+  };
 
   const saveLabel = canEdit
     ? saveState === 'saving'
@@ -2086,39 +2401,65 @@ export function ServiceEditor() {
         </div>
 
         <div className="editor-actions">
-          <button type="button" className="button ghost comments-button" onClick={() => setCommentsOpen(true)}>
-            <MessageSquare size={17} />
-            Comments
+          <button
+            type="button"
+            className="icon-button comments-button"
+            onClick={() => setCommentsOpen(true)}
+            title={unresolvedComments > 0 ? `Comments (${unresolvedComments} open)` : 'Comments'}
+            aria-label="Comments"
+          >
+            <MessageSquare size={16} />
             {unresolvedComments > 0 ? <span className="comment-count">{unresolvedComments}</span> : null}
           </button>
-          <button type="button" className="button ghost" onClick={() => window.print()} title="Print the plan as a run sheet">
-            <Printer size={16} /> Print
+          <button type="button" className="icon-button" onClick={() => window.print()} title="Print the plan as a run sheet" aria-label="Print">
+            <Printer size={16} />
           </button>
-          <button type="button" className="button ghost" onClick={() => void openHistory()} title="Published versions">
-            <History size={17} /> History
+          <button type="button" className="icon-button" onClick={() => void openHistory()} title="History: published versions" aria-label="History">
+            <History size={16} />
           </button>
           {canEdit ? (
             <>
-              <button type="button" className="button ghost" onClick={() => void openShare()} title="Share a read-only review link">
-                <Share2 size={16} /> Share
+              <button type="button" className="icon-button" onClick={() => void openShare()} title="Share a read-only review link" aria-label="Share">
+                <Share2 size={16} />
               </button>
-              <button type="button" className="button ghost" onClick={() => void openAudience()} title="Live audience lyrics and polls">
-                <Users size={16} /> Audience
+              <button type="button" className="icon-button" onClick={() => void openAudience()} title="Audience: live lyrics and polls" aria-label="Audience">
+                <Users size={16} />
               </button>
-              <button type="button" className="button ghost" onClick={() => void openSpotify()} title="Choose pre/post-service Spotify playlist">
-                <Music2 size={16} /> Spotify
+              <button type="button" className="icon-button" onClick={() => void openSpotify()} title="Spotify: pre/post-service playlist" aria-label="Spotify">
+                <Music2 size={16} />
               </button>
-              <button type="button" className="button ghost" onClick={() => void duplicateService()} disabled={duplicating}>
-                <Copy size={16} /> {duplicating ? 'Duplicating…' : 'Duplicate'}
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => void duplicateService()}
+                disabled={duplicating}
+                title={duplicating ? 'Duplicating…' : 'Duplicate this service'}
+                aria-label="Duplicate"
+              >
+                <Copy size={16} />
               </button>
-              <button type="button" className="button ghost" onClick={() => void saveAsTemplate()} disabled={savingTemplate}>
-                <Copy size={16} /> {savingTemplate ? 'Saving template…' : 'Template'}
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => void saveAsTemplate()}
+                disabled={savingTemplate}
+                title={savingTemplate ? 'Saving template…' : 'Save as a template'}
+                aria-label="Save as template"
+              >
+                <LayoutTemplate size={16} />
               </button>
-              <button type="button" className="button ghost" onClick={() => { saveErrorRef.current = false; void flushSave(); }} disabled={saveState === 'saving'}>
-                <Save size={16} /> Save
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => { saveErrorRef.current = false; void flushSave(); }}
+                disabled={saveState === 'saving'}
+                title="Save now"
+                aria-label="Save"
+              >
+                <Save size={16} />
               </button>
-              <button type="button" className="button primary" onClick={() => setPublishOpen(true)} disabled={!currentItem}>
-                <Send size={16} /> Publish
+              <button type="button" className="button primary small" onClick={() => void openPublish()} disabled={!currentItem} title="Publish this service">
+                <Send size={14} /> Publish
               </button>
             </>
           ) : null}
@@ -2134,8 +2475,23 @@ export function ServiceEditor() {
         </div>
       ) : null}
 
-      <div className={`editor-body mobile-${mobilePanel}`}>
-        <aside className="editor-left">
+      <div
+        className={`editor-body mobile-${mobilePanel}`}
+        style={{
+          ...(leftWidth !== null ? { ['--editor-left-w' as string]: `${leftWidth}px` } : {}),
+          ...(rightWidth !== null ? { ['--editor-right-w' as string]: `${rightWidth}px` } : {}),
+        }}
+      >
+        <aside className="editor-left" ref={leftColumnRef}>
+          <ColumnResizeHandle
+            side="right"
+            label="Resize the service order column"
+            width={() => leftColumnRef.current?.getBoundingClientRect().width ?? 276}
+            min={200}
+            max={560}
+            onResize={setLeftWidth}
+            onReset={() => setLeftWidth(null)}
+          />
           <div className="editor-left-head">
             <div>
               <span className="eyebrow">Plan</span>
@@ -2157,11 +2513,12 @@ export function ServiceEditor() {
                 <button
                   type="button"
                   className="icon-button"
-                  title="Import PowerPoint or PDF slides (Keynote: export to PDF)"
+                  title={importingPdf ? 'Importing slides…' : 'Import slides from PowerPoint or PDF (Keynote: export to PDF first)'}
+                  aria-label="Import slides from PowerPoint or PDF"
                   onClick={() => pdfInputRef.current?.click()}
                   disabled={importingPdf}
                 >
-                  <Upload size={17} />
+                  <FileUp size={17} />
                 </button>
                 <button type="button" className="icon-button accent" title="Add item" onClick={() => setAddOpen(true)}>
                   <Plus size={18} />
@@ -2371,196 +2728,351 @@ export function ServiceEditor() {
                       const next = remaining[0];
                       if (next) applyItemArrangement(next.order, next.id, undefined, remaining);
                     }}
+                    actions={
+                      typeof currentItem.meta?.songId === 'string' && canEdit ? (
+                        <button
+                          type="button"
+                          className="button small ghost"
+                          onClick={() => void saveArrangementsToSong()}
+                          title="Save these arrangements to the song library"
+                        >
+                          <Save size={13} /> Save to song
+                        </button>
+                      ) : null
+                    }
                   />
-                  {typeof currentItem.meta?.songId === 'string' && canEdit ? (
-                    <button type="button" className="button small ghost" onClick={() => void saveArrangementsToSong()}>
-                      Save arrangements to the song library
-                    </button>
-                  ) : null}
                 </details>
               ) : null}
 
-              <div className="canvas-toolbar">
-                <div className="tool-group">
+              <div className="canvas-toolbar" role="toolbar" aria-label="Slide tools">
+                <div className="tool-group tool-segmented" role="group" aria-label="Editing mode">
                   <button
                     type="button"
-                    className={!slideTextMode ? 'tool-button active' : 'tool-button'}
-                    onClick={() => setSlideTextMode(false)}
+                    className={!slideTextMode ? 'tool-button icon active' : 'tool-button icon'}
+                    onClick={leaveTextMode}
+                    title="Design: edit the slide visually"
+                    aria-label="Design mode"
+                    aria-pressed={!slideTextMode}
                   >
-                    Design
+                    <Pencil size={13} />
                   </button>
                   <button
                     type="button"
-                    className={slideTextMode ? 'tool-button active' : 'tool-button'}
+                    className={slideTextMode ? 'tool-button icon active' : 'tool-button icon'}
                     onClick={openPlainTextMode}
+                    title="Text: edit all slides as plain text"
+                    aria-label="Text mode"
+                    aria-pressed={slideTextMode}
                   >
-                    Text
+                    <AlignLeft size={13} />
                   </button>
                 </div>
-                <div className="tool-group">
-                  <button type="button" className="tool-button" onClick={addText} disabled={!canEdit || !currentSlide || slideTextMode} title="Add text">
-                    <Type size={16} /> Text
-                  </button>
-                  <button type="button" className="tool-button" onClick={() => setPicker('new-image')} disabled={!canEdit || !currentSlide} title="Add image">
-                    <ImageIcon size={16} /> Image
-                  </button>
-                  <button type="button" className="tool-button" onClick={addShape} disabled={!canEdit || !currentSlide} title="Add shape">
-                    <Square size={16} /> Shape
-                  </button>
-                </div>
-                {currentItem.slides.length > 0 && slideStyles.length > 0 ? (
-                  <div className="tool-group" title="Apply a saved theme or template">
-                    <span className="tool-inline">Style</span>
-                    <select value={styleChoice} onChange={(event) => setStyleChoice(event.target.value)} disabled={!canEdit}>
-                      <optgroup label="Themes">
-                        {slideStyles.filter((style) => style.kind === 'theme').map((style) => <option key={style.id} value={style.id}>{style.name}</option>)}
-                      </optgroup>
-                      {slideStyles.some((style) => style.kind === 'template') ? (
-                        <optgroup label="Templates (keep background)">
-                          {slideStyles.filter((style) => style.kind === 'template').map((style) => <option key={style.id} value={style.id}>{style.name}</option>)}
-                        </optgroup>
-                      ) : null}
-                    </select>
-                    <select value={styleScope} onChange={(event) => setStyleScope(event.target.value as typeof styleScope)} disabled={!canEdit}>
-                      <option value="slide">to this slide</option>
-                      <option value="item">to this item</option>
-                      <option value="service">to the whole service</option>
-                    </select>
-                    <button
-                      type="button"
-                      className="tool-button"
-                      disabled={!canEdit || !styleChoice}
-                      onClick={() => {
-                        if (styleScope === 'service' && !window.confirm('Apply this style to every item in the service?')) return;
-                        void applyStyle(styleChoice, styleScope);
-                      }}
-                    >
-                      Apply
+                {slideTextMode ? null : (
+                  <div className="tool-group">
+                    <button type="button" className="tool-button icon" onClick={addText} disabled={!canEdit || !currentSlide} title="Add text box" aria-label="Add text box">
+                      <Type size={14} />
+                    </button>
+                    <button type="button" className="tool-button icon" onClick={() => setPicker('new-image')} disabled={!canEdit || !currentSlide} title="Add image" aria-label="Add image">
+                      <ImageIcon size={14} />
+                    </button>
+                    <button type="button" className="tool-button icon" onClick={addShape} disabled={!canEdit || !currentSlide} title="Add shape" aria-label="Add shape">
+                      <Shapes size={14} />
                     </button>
                   </div>
-                ) : null}
-                {currentItem.slides.length > 0 ? (
-                  <div className="tool-group" title="One background for every slide in this item. A slide's own background still wins.">
-                    <span className="tool-inline">Item background</span>
+                )}
+                {currentSlide && !slideTextMode ? (
+                  <div className="tool-group bg-cue-control" role="group" aria-label="Slide background cue">
+                    <span className="tool-micro" aria-hidden="true">BG</span>
                     <button
                       type="button"
-                      className={itemBackground(currentItem.meta)?.type === 'media' ? 'tool-button active' : 'tool-button'}
-                      onClick={() => setPicker('item-background')}
+                      className={slideInheritsBackground(currentSlide) ? 'tool-button icon active' : 'tool-button icon'}
+                      onClick={() => updateSlide({ inheritBackground: true })}
                       disabled={!canEdit}
+                      title="Background: carry over the current cue (the item's background or the last one before this slide)"
+                      aria-label="Carry over background"
+                      aria-pressed={slideInheritsBackground(currentSlide)}
                     >
-                      <ImageIcon size={14} /> Media
+                      <CornerDownRight size={14} />
                     </button>
-                    <input
-                      type="color"
-                      className="tool-color"
-                      value={itemBackground(currentItem.meta)?.type === 'color' ? (itemBackground(currentItem.meta) as { color: string }).color : '#0b1020'}
-                      onChange={(event) => setItemBackground({ type: 'color', color: event.target.value })}
-                      disabled={!canEdit}
-                      title="Background color for the whole item"
-                    />
-                    {itemBackground(currentItem.meta) ? (
-                      <button type="button" className="tool-button" onClick={() => setItemBackground(null)} disabled={!canEdit} title="Remove the item background">
-                        Clear
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
-                {currentItem.type === 'scripture' && currentSlide ? (
-                  <div className="tool-group" title="Split the passage into slides of this many lines. Changing the size reflows it.">
-                    <label className="tool-inline">
-                      Lines
-                      <select
-                        value={typeof currentItem.meta?.linesPerSlide === 'number' ? currentItem.meta.linesPerSlide : 0}
-                        onChange={(event) => {
-                          const value = Number(event.target.value);
-                          if (value > 0) reflowCurrentScripture(value);
-                          else updateItemFields({ meta: { ...currentItem.meta, linesPerSlide: 0 } });
-                        }}
-                        disabled={!canEdit}
+                    <details className="tool-menu-wrap" ref={bgCueMenuRef}>
+                      <summary
+                        className={!slideInheritsBackground(currentSlide) ? 'tool-button icon wide active' : 'tool-button icon wide'}
+                        title="Background: start a new cue on this slide (image/video, gradient or color). It carries to following slides until the next cue."
+                        aria-label="New background cue"
+                        aria-disabled={!canEdit}
+                        onClick={(event) => { if (!canEdit) event.preventDefault(); }}
                       >
-                        <option value={0}>Free</option>
-                        {[1, 2, 3, 4, 5, 6, 7, 8].map((value) => <option key={value} value={value}>{value}</option>)}
-                      </select>
-                    </label>
-                    <label className="tool-inline">
-                      Size
-                      <input
-                        type="number"
-                        min={20}
-                        max={200}
-                        step={2}
-                        value={scriptureTextElement(currentSlide)?.fontSize ?? 72}
-                        onChange={(event) => {
-                          const size = Math.max(20, Math.min(200, Number(event.target.value) || 72));
-                          const lines = typeof currentItem.meta?.linesPerSlide === 'number' && currentItem.meta.linesPerSlide > 0 ? currentItem.meta.linesPerSlide : 0;
-                          if (lines > 0) reflowCurrentScripture(lines, size);
-                          else {
-                            const element = scriptureTextElement(currentSlide);
-                            if (element) updateElement(element.id, { fontSize: size });
-                          }
-                        }}
-                        disabled={!canEdit}
-                        style={{ width: 60 }}
-                      />
-                    </label>
+                        <Wallpaper size={14} /><ChevronDown size={10} />
+                      </summary>
+                      <div className="tool-menu" role="menu">
+                        <button type="button" role="menuitem" onClick={() => { closeBgCueMenu(); setPicker('background'); }}>
+                          <ImageIcon size={14} /> Image / video…
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            closeBgCueMenu();
+                            updateSlide({ background: { type: 'gradient', angle: 135, start: '#0b1020', end: '#1e293b' } });
+                          }}
+                        >
+                          <Square size={14} /> Gradient
+                        </button>
+                        <label className="tool-menu-color">
+                          <input
+                            type="color"
+                            value={displaySlide(currentSlide).background.type === 'color' ? (displaySlide(currentSlide).background as { color: string }).color : '#0b1020'}
+                            onChange={(event) => updateSlide({ background: { type: 'color', color: event.target.value } })}
+                          />
+                          Solid color
+                        </label>
+                        <p className="tool-menu-hint">Fine-tune the background in the Inspector on the right.</p>
+                      </div>
+                    </details>
                   </div>
                 ) : null}
                 <div className="tool-group">
                   <button
                     type="button"
-                    className={showGrid ? 'tool-button active' : 'tool-button'}
+                    className={showGrid ? 'tool-button icon active' : 'tool-button icon'}
                     onClick={toggleGrid}
                     title="Show grid"
+                    aria-label="Show grid"
+                    aria-pressed={showGrid}
                   >
-                    Grid
+                    <Grid3x3 size={14} />
                   </button>
                   <button
                     type="button"
-                    className={snapToGrid ? 'tool-button active' : 'tool-button'}
+                    className={snapToGrid ? 'tool-button icon active' : 'tool-button icon'}
                     onClick={toggleSnap}
                     title="Snap to 10px grid"
+                    aria-label="Snap to grid"
+                    aria-pressed={snapToGrid}
                   >
-                    Snap
+                    <Magnet size={14} />
+                  </button>
+                  <button type="button" className="tool-button icon" title="Undo" aria-label="Undo" onClick={undo} disabled={!canEdit || !historyAvailable}>
+                    <Undo2 size={14} />
+                  </button>
+                  <button type="button" className="tool-button icon" title="Redo" aria-label="Redo" onClick={redo} disabled={!canEdit || !redoAvailable}>
+                    <Redo2 size={14} />
                   </button>
                 </div>
                 <div className="tool-group">
-                  <button type="button" className="icon-button" title="Undo" onClick={undo} disabled={!canEdit || !historyAvailable}>
-                    <Undo2 size={16} />
-                  </button>
-                  <button type="button" className="icon-button" title="Redo" onClick={redo} disabled={!canEdit || !redoAvailable}>
-                    <Redo2 size={16} />
-                  </button>
-                </div>
-                {slideTextMode ? (
-                  <div className="tool-group">
-                    <button type="button" className="tool-button active" onClick={applyPlainTextMode} disabled={!canEdit}>
-                      Apply text
-                    </button>
-                    {slideTextDirty ? <span className="plain-text-dirty">Unsaved text</span> : null}
-                  </div>
-                ) : null}
-                <div className="tool-group canvas-meta">
-                  <select
-                    className="section-select"
-                    value={currentItem.section}
-                    onChange={(event) => updateItemFields({ section: event.target.value as ServiceItem['section'] })}
-                    disabled={!canEdit}
-                    title="Service section"
+                  <span
+                    className="tool-counter"
+                    title={`${currentItem.title} · ${currentSlide?.label || 'Slide'} · ${slideCount} slides in the service`}
                   >
-                    <option value="pre">Pre-service</option>
-                    <option value="warmup">Warm-up</option>
-                    <option value="service">Service</option>
-                    <option value="post">Post-service</option>
-                  </select>
-                  <input
-                    className="item-title-input"
-                    value={currentItem.title}
-                    onChange={(event) => updateItemFields({ title: event.target.value })}
-                    disabled={!canEdit}
-                    aria-label="Item title"
-                  />
-                  <span>{currentSlide?.label || `Slide ${Math.max(1, (currentItem.slides.findIndex((slide) => slide.id === currentSlide?.id) ?? 0) + 1)}`}</span>
-                  <span className="muted">{slideCount} total</span>
+                    {Math.max(1, currentItem.slides.findIndex((slide) => slide.id === currentSlide?.id) + 1)}/{currentItem.slides.length}
+                  </span>
+                  <details className="tool-menu-wrap tool-overflow">
+                    <summary className="tool-button icon" title="More: item details, scripture lines, slide style, item background" aria-label="More tools">
+                      <Ellipsis size={14} />
+                    </summary>
+                    <div className="tool-menu tool-menu-wide">
+                      <div className="tool-menu-row" title="This item's title and service section">
+                        <span className="tool-inline">Item</span>
+                        <input
+                          className="tool-menu-input"
+                          value={currentItem.title}
+                          onChange={(event) => updateItemFields({ title: event.target.value })}
+                          disabled={!canEdit}
+                          aria-label="Item title"
+                        />
+                        <select
+                          className="tool-menu-select"
+                          value={currentItem.section}
+                          onChange={(event) => updateItemFields({ section: event.target.value as ServiceItem['section'] })}
+                          disabled={!canEdit}
+                          aria-label="Service section"
+                        >
+                          <option value="pre">Pre-service</option>
+                          <option value="warmup">Warm-up</option>
+                          <option value="service">Service</option>
+                          <option value="post">Post-service</option>
+                        </select>
+                        <span className="tool-inline muted">{currentSlide?.label || 'Slide'} · {slideCount} total</span>
+                      </div>
+                      {currentItem.type === 'scripture' && currentSlide ? (
+                        <div className="tool-menu-row" title="Split the passage into slides of this many lines. Changing the size reflows it.">
+                          <span className="tool-inline">Scripture</span>
+                          <label className="tool-inline">
+                            Lines
+                            <select
+                              className="tool-menu-select"
+                              value={typeof currentItem.meta?.linesPerSlide === 'number' ? currentItem.meta.linesPerSlide : 0}
+                              onChange={(event) => {
+                                const value = Number(event.target.value);
+                                if (value > 0) reflowCurrentScripture(value);
+                                else updateItemFields({ meta: { ...currentItem.meta, linesPerSlide: 0 } });
+                              }}
+                              disabled={!canEdit}
+                            >
+                              <option value={0}>Free</option>
+                              {[1, 2, 3, 4, 5, 6, 7, 8].map((value) => <option key={value} value={value}>{value}</option>)}
+                            </select>
+                          </label>
+                          <label className="tool-inline">
+                            Size
+                            <input
+                              className="tool-menu-input narrow"
+                              type="number"
+                              min={20}
+                              max={200}
+                              step={2}
+                              value={scriptureTextElement(currentSlide)?.fontSize ?? 72}
+                              onChange={(event) => {
+                                const size = Math.max(20, Math.min(200, Number(event.target.value) || 72));
+                                const lines = typeof currentItem.meta?.linesPerSlide === 'number' && currentItem.meta.linesPerSlide > 0 ? currentItem.meta.linesPerSlide : 0;
+                                if (lines > 0) reflowCurrentScripture(lines, size);
+                                else {
+                                  const element = scriptureTextElement(currentSlide);
+                                  if (element) updateElement(element.id, { fontSize: size });
+                                }
+                              }}
+                              disabled={!canEdit}
+                            />
+                          </label>
+                        </div>
+                      ) : null}
+                      {currentItem.slides.length > 0 && slideStyles.length > 0 ? (() => {
+                        const type: TemplateItemType | null = currentItem.type;
+                        const forType = slideStyles.filter((style) => type && style.itemType === type);
+                        const rest = slideStyles.filter((style) => !forType.includes(style));
+                        const defaultId = type ? defaultTemplates[type] : undefined;
+                        const optionLabel = (style: (typeof slideStyles)[number]) => (style.id === defaultId ? `${style.name} (default)` : style.name);
+                        return (
+                          <>
+                            <div className="tool-menu-row" title="Apply a content template or theme. Only the styling changes, never the words.">
+                              <span className="tool-inline">Style</span>
+                              <select className="tool-menu-select" value={styleChoice} onChange={(event) => setStyleChoice(event.target.value)} disabled={!canEdit}>
+                                {forType.length > 0 && type ? (
+                                  <optgroup label={`${templateTypeLabel(type).replace(/^./, (c) => c.toUpperCase())} templates`}>
+                                    {forType.map((style) => <option key={style.id} value={style.id}>{optionLabel(style)}</option>)}
+                                  </optgroup>
+                                ) : null}
+                                {rest.some((style) => style.kind === 'template') ? (
+                                  <optgroup label="Templates (keep background)">
+                                    {rest.filter((style) => style.kind === 'template').map((style) => <option key={style.id} value={style.id}>{optionLabel(style)}</option>)}
+                                  </optgroup>
+                                ) : null}
+                                <optgroup label="Themes">
+                                  {rest.filter((style) => style.kind === 'theme').map((style) => <option key={style.id} value={style.id}>{optionLabel(style)}</option>)}
+                                </optgroup>
+                              </select>
+                              <select className="tool-menu-select" value={styleScope} onChange={(event) => setStyleScope(event.target.value as StyleScope)} disabled={!canEdit}>
+                                <option value="slide">to this slide</option>
+                                <option value="item">to all slides in this item</option>
+                                {type ? <option value="type">to all {templateTypeLabel(type)} in this service</option> : null}
+                                <option value="service">to every item in the service</option>
+                              </select>
+                              <button
+                                type="button"
+                                className="tool-button"
+                                disabled={!canEdit || !styleChoice}
+                                onClick={() => {
+                                  if (styleScope === 'service' && !window.confirm('Apply this style to every item in the service?')) return;
+                                  void applyStyle(styleChoice, styleScope);
+                                }}
+                              >
+                                Apply
+                              </button>
+                            </div>
+                            {type && canEdit ? (
+                              <div className="tool-menu-row">
+                                <button
+                                  type="button"
+                                  className={templateForm ? 'tool-button active' : 'tool-button'}
+                                  onClick={() => setTemplateForm((current) => (current ? null : { name: `${currentItem.title || 'New'} style`.slice(0, 80), itemType: type, withBackground: false }))}
+                                  title="Save this slide's text style (font, size, color, position, shadow) as a template"
+                                >
+                                  Save as content template…
+                                </button>
+                                {user?.role === 'admin' && styleChoice ? (
+                                  defaultId === styleChoice ? (
+                                    <button type="button" className="tool-button active" onClick={() => void setDefaultTemplate(type, null)} title={`New ${templateTypeLabel(type)} use this template. Click to stop.`}>
+                                      Default for {templateTypeLabel(type)} ✓
+                                    </button>
+                                  ) : (
+                                    <button type="button" className="tool-button" onClick={() => void setDefaultTemplate(type, styleChoice)} title={`New ${templateTypeLabel(type)} added to any service start with the selected style`}>
+                                      Make default for {templateTypeLabel(type)}
+                                    </button>
+                                  )
+                                ) : null}
+                              </div>
+                            ) : null}
+                            {templateForm && type ? (
+                              <form
+                                className="tool-menu-row"
+                                onSubmit={(event) => {
+                                  event.preventDefault();
+                                  void saveContentTemplate();
+                                }}
+                              >
+                                <input
+                                  className="tool-menu-input"
+                                  value={templateForm.name}
+                                  maxLength={80}
+                                  onChange={(event) => setTemplateForm({ ...templateForm, name: event.target.value })}
+                                  aria-label="Template name"
+                                  placeholder="Template name"
+                                  autoFocus
+                                />
+                                <select
+                                  className="tool-menu-select"
+                                  value={templateForm.itemType}
+                                  onChange={(event) => setTemplateForm({ ...templateForm, itemType: event.target.value as TemplateItemType })}
+                                  aria-label="Use for"
+                                >
+                                  {(Object.keys(TEMPLATE_TYPE_LABELS) as TemplateItemType[]).map((value) => (
+                                    <option key={value} value={value}>for {templateTypeLabel(value)}</option>
+                                  ))}
+                                </select>
+                                <label className="tool-inline" title="Also save this slide's background with the template">
+                                  <input
+                                    type="checkbox"
+                                    checked={templateForm.withBackground}
+                                    onChange={(event) => setTemplateForm({ ...templateForm, withBackground: event.target.checked })}
+                                  />
+                                  Background
+                                </label>
+                                <button type="submit" className="tool-button" disabled={savingContentTemplate || !templateForm.name.trim()}>
+                                  {savingContentTemplate ? 'Saving…' : 'Save template'}
+                                </button>
+                              </form>
+                            ) : null}
+                          </>
+                        );
+                      })() : null}
+                      {currentItem.slides.length > 0 ? (
+                        <div className="tool-menu-row" title="One background for every slide in this item. A slide's own background still wins.">
+                          <span className="tool-inline">Item background</span>
+                          <button
+                            type="button"
+                            className={itemBackground(currentItem.meta)?.type === 'media' ? 'tool-button active' : 'tool-button'}
+                            onClick={() => setPicker('item-background')}
+                            disabled={!canEdit}
+                          >
+                            <ImageIcon size={14} /> Media
+                          </button>
+                          <input
+                            type="color"
+                            className="tool-color"
+                            value={itemBackground(currentItem.meta)?.type === 'color' ? (itemBackground(currentItem.meta) as { color: string }).color : '#0b1020'}
+                            onChange={(event) => setItemBackground({ type: 'color', color: event.target.value })}
+                            disabled={!canEdit}
+                            title="Background color for the whole item"
+                          />
+                          {itemBackground(currentItem.meta) ? (
+                            <button type="button" className="tool-button" onClick={() => setItemBackground(null)} disabled={!canEdit} title="Remove the item background">
+                              Clear
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  </details>
                 </div>
               </div>
 
@@ -2569,25 +3081,10 @@ export function ServiceEditor() {
                   <div className="plain-text-head">
                     <div>
                       <strong>{currentItem.type === 'song' ? 'Lyrics and slide breaks' : 'Plain-text slide editor'}</strong>
-                      {currentItem.type === 'song' ? (
-                        <span>
-                          Each song component appears once, starting with its label like <code>[Verse 1]</code>. A blank
-                          line starts a new slide. The order the song plays in is set in the Arrangement above, not here.
-                          Removing a component here deletes it from this item.
-                        </span>
-                      ) : (
-                        <span>
-                          Separate slides with a blank line or a line containing <code>//</code>. Add a label with
-                          <code>[Verse 1]</code> or <code>// Verse 1</code>. Design, images, and backgrounds are kept when
-                          the slide count matches.
-                        </span>
-                      )}
                     </div>
-                    <button type="button" className="button primary" onClick={applyPlainTextMode} disabled={!canEdit}>
-                      Apply to slides
-                    </button>
                   </div>
                   <textarea
+                    readOnly={!canEdit}
                     value={slideTextDraft}
                     onChange={(event) => {
                       setSlideTextDraft(event.target.value);
@@ -2599,12 +3096,14 @@ export function ServiceEditor() {
                 </div>
               ) : (
                 <>
+                  <div className="canvas-stage-wrap">
                   <div
-                    className="canvas-stage"
+                    className={canvasZoom ? 'canvas-stage zoomed' : 'canvas-stage'}
                     onDragOver={(event) => {
                       if (event.dataTransfer.types.includes('application/x-anthem-media')) event.preventDefault();
                     }}
                     onDrop={handleSlideDrop}
+                    ref={canvasStageRef}
                   >
                     {currentSlide ? (
                       <SlideCanvas
@@ -2629,14 +3128,60 @@ export function ServiceEditor() {
                         resolveMediaKind={resolveMediaKind}
                         mediaTrim={mediaTrim}
                         readOnly={!canEdit || saveState === 'conflict'}
+                        zoom={canvasZoom}
+                        playMotion={playMotion && slideHasMotion(displaySlide(currentSlide), resolveMediaKind)}
+                        onScaleChange={setCanvasScale}
                       />
                     ) : (
                       <div className="empty-inline">This item has no slides yet. Add one below.</div>
                     )}
                   </div>
+                  {currentSlide ? (
+                    <div className="canvas-zoom-controls" role="group" aria-label="Canvas zoom">
+                      {slideHasMotion(displaySlide(currentSlide), resolveMediaKind) ? (
+                        <button
+                          type="button"
+                          className={playMotion ? 'active' : ''}
+                          onClick={() => changePlayMotion(!playMotion)}
+                          title={playMotion ? 'Pause motion (show a still frame while editing)' : 'Play motion (video backgrounds and animations)'}
+                          aria-label={playMotion ? 'Pause motion' : 'Play motion'}
+                          aria-pressed={playMotion}
+                        >
+                          {playMotion ? <Pause size={13} /> : <Play size={13} />}
+                        </button>
+                      ) : null}
+                      <button type="button" onClick={() => zoomCanvasBy(1 / 1.25)} title="Zoom out (Ctrl + wheel)" aria-label="Zoom out">
+                        <ZoomOut size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="canvas-zoom-value"
+                        onClick={() => setCanvasZoom(1)}
+                        title="Actual size (100%)"
+                        aria-label={`Zoom ${Math.round((canvasZoom ?? canvasScale) * 100)}%. Click for actual size.`}
+                      >
+                        {Math.round((canvasZoom ?? canvasScale) * 100)}%
+                      </button>
+                      <button type="button" onClick={() => zoomCanvasBy(1.25)} title="Zoom in (Ctrl + wheel)" aria-label="Zoom in">
+                        <ZoomIn size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className={canvasZoom === null ? 'active' : ''}
+                        onClick={() => setCanvasZoom(null)}
+                        title="Fit the slide to the canvas"
+                        aria-label="Fit"
+                        aria-pressed={canvasZoom === null}
+                      >
+                        <Maximize size={13} />
+                      </button>
+                    </div>
+                  ) : null}
+                  </div>
 
                   <Filmstrip
                     slides={currentItem.slides.map(displaySlide)}
+                    backgroundCues={currentItem.slides.map((slide) => backgroundCues.get(`${currentItem.id}:${slide.id}`) ?? null)}
                     selectedId={currentSlide?.id ?? null}
                     readOnly={!canEdit}
                     onSelect={(slideId) => {
@@ -2657,13 +3202,22 @@ export function ServiceEditor() {
           )}
         </main>
 
-        <aside className="editor-right">
+        <aside className="editor-right" ref={rightColumnRef}>
+          <ColumnResizeHandle
+            side="left"
+            label="Resize the inspector"
+            width={() => rightColumnRef.current?.getBoundingClientRect().width ?? 316}
+            min={240}
+            max={600}
+            onResize={setRightWidth}
+            onReset={() => setRightWidth(null)}
+          />
           {currentItem && currentItem.type !== 'note' && currentSlide ? (
             <Inspector
               slide={currentSlide}
               element={selectedElement}
               selectedElements={selectedElements}
-              media={media}
+              media={mediaWithBuiltIns}
               fonts={customFonts}
               readOnly={!canEdit || saveState === 'conflict'}
               onSlideChange={updateSlide}
@@ -2723,6 +3277,9 @@ export function ServiceEditor() {
         serviceId={service.id}
         onClose={() => setAddOpen(false)}
         onAdded={(item, updatedService) => {
+          // Keep text-view edits on the item being left, and save it before switching.
+          commitPendingText();
+          void flushSave();
           const next = sortItems([...items, item]);
           setItems(next);
           setService(updatedService);
@@ -2740,6 +3297,7 @@ export function ServiceEditor() {
         media={media}
         filter={picker === 'background' || picker === 'item-background' ? 'any' : 'image'}
         title={picker === 'item-background' ? 'Choose a background for this whole item' : picker === 'background' ? 'Choose a background' : 'Choose an image'}
+        showBuiltIns={picker === 'background' || picker === 'item-background'}
         onSelect={handlePickedMedia}
         onClose={() => setPicker(null)}
       />
@@ -2751,62 +3309,51 @@ export function ServiceEditor() {
         footer={
           <>
             <button type="button" className="button ghost" onClick={() => setPublishOpen(false)}>Cancel</button>
-            <button type="button" className="button primary" onClick={() => void publish()} disabled={publishing}>
+            <button
+              type="button"
+              className="button primary"
+              onClick={() => void publish()}
+              disabled={publishing || (signoffRequired && freshApprovals.length === 0)}
+              title={signoffRequired && freshApprovals.length === 0 ? 'Needs a sign-off after the latest changes' : undefined}
+            >
               {publishing ? 'Publishing…' : 'Publish service'}
             </button>
           </>
         }
       >
-        <div className="ready-checklist-head">
-          <div>
-            <span className="eyebrow">Before publishing</span>
-            <h3>Ready check</h3>
-          </div>
-          <span className="muted">
-            {READY_CHECKS.filter((check) => service.checklist?.[check.id]).length} / {READY_CHECKS.length}
-          </span>
-        </div>
-        <div className="ready-checklist">
-          {READY_CHECKS.map((check) => {
-            const checked = Boolean(service.checklist?.[check.id]);
-            return (
-              <button
-                type="button"
-                key={check.id}
-                className={checked ? 'ready-check checked' : 'ready-check'}
-                onClick={() => toggleReadyCheck(check.id)}
-                disabled={!canEdit}
-              >
-                <span className="ready-check-box">{checked ? <Check size={13} /> : null}</span>
-                <span>{check.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="signoff-head">
-          <div>
-            <span className="eyebrow">Team</span>
-            <h3>Sign-off</h3>
-          </div>
-          <span className="muted">{approvals.length} approved</span>
-        </div>
-        <div className="signoff-list">
-          {approvals.length === 0 ? (
-            <p className="muted">No one has signed off on this service yet.</p>
-          ) : (
-            approvals.map((approval) => (
-              <div className="signoff-row" key={approval.userId}>
-                <span className="signoff-check">✓</span>
-                <strong>{approval.userName}</strong>
-                <span>{formatDateTime(approval.createdAt)}</span>
+        {signoffRequired ? (
+          <>
+            <div className="signoff-head">
+              <div>
+                <span className="eyebrow">Team</span>
+                <h3>Sign-off</h3>
               </div>
-            ))
-          )}
-          <button type="button" className="button small ghost" onClick={() => void toggleApproval()}>
-            {approvals.some((approval) => approval.userId === user?.id) ? 'Remove my sign-off' : 'Approve this service'}
-          </button>
-        </div>
+              <span className="muted">{freshApprovals.length} for the latest changes</span>
+            </div>
+            <div className="signoff-list">
+              {approvals.length === 0 ? (
+                <p className="muted">No one has signed off on this service yet.</p>
+              ) : (
+                approvals.map((approval) => (
+                  <div className="signoff-row" key={approval.userId}>
+                    <span className="signoff-check">{approval.createdAt >= service.updatedAt ? '✓' : '○'}</span>
+                    <strong>{approval.userName}</strong>
+                    <span>
+                      {formatDateTime(approval.createdAt)}
+                      {approval.createdAt >= service.updatedAt ? '' : ' · before the latest changes'}
+                    </span>
+                  </div>
+                ))
+              )}
+              {freshApprovals.length === 0 ? (
+                <p className="muted">Publishing needs a sign-off made after the latest changes.</p>
+              ) : null}
+              <button type="button" className="button small ghost" onClick={() => void toggleApproval()}>
+                {freshApprovals.some((approval) => approval.userId === user?.id) ? 'Remove my sign-off' : 'Approve this service'}
+              </button>
+            </div>
+          </>
+        ) : null}
 
         <div className="publish-summary">
           <div className="publish-row"><span>Service</span><strong>{service.title}</strong></div>

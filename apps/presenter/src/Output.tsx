@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { MediaKind, PresentationState } from '@anthem/shared';
-import { slideText } from '@anthem/shared';
-import { MediaPlaybackProvider, SlideBackgroundView, SlideView } from '@anthem/renderer';
+import { mainTextElement, mergeLyricFlow, resolveTemplateVariables, slideText } from '@anthem/shared';
+import { LyricFlowView, MediaPlaybackProvider, SlideBackgroundView, SlideView, type LyricFlowBlock } from '@anthem/renderer';
 import { FontFaceStyles } from './FontFaceStyles';
 import { LyricScroll, type LyricBlock } from './LyricScroll';
 
@@ -226,17 +226,31 @@ export function OutputView() {
         ? `gradient:${background.angle}:${background.start}:${background.end}`
         : `color:${background.color}`
     : 'none';
-  const effectiveTransition =
-    layout?.enabled && layout.transition !== 'per-slide'
+  // The operator's Screen controls choice (Transition / Cut / Lyric Flow) wins over everything else.
+  // Lyric Flow only changes lyric slides; everything else then uses the normal transition.
+  const screenTransition = layout?.screenTransition === 'lyric-flow' ? 'transition' : layout?.screenTransition;
+  const effectiveTransition = screenTransition
+    ? screenTransition === 'cut'
+      ? 'cut'
+      : 'fade'
+    : layout?.enabled && layout.transition !== 'per-slide'
       ? layout.transition === 'crossfade'
         ? 'fade'
         : layout.transition === 'slide-left'
           ? 'slide'
           : layout.transition
       : slide?.transition ?? 'fade';
-  // Override layout wins; then the slide's own duration; then the presenter's default.
-  const transitionDuration =
-    layout?.enabled ? layout.duration : quick ? layout?.defaultDuration ?? 320 : slide?.transitionDuration ?? layout?.defaultDuration ?? 320;
+  // Screen controls first; then the override layout; then the slide's own duration; then the presenter's default.
+  const transitionDuration = screenTransition
+    ? screenTransition === 'cut'
+      ? 0
+      : Math.max(100, Math.min(3000, layout?.screenTransitionDuration ?? 500))
+    : layout?.enabled
+      ? layout.duration
+      : quick
+        ? layout?.defaultDuration ?? 320
+        : slide?.transitionDuration ?? layout?.defaultDuration ?? 320;
+  const backgroundDuration = screenTransition ? transitionDuration : Math.max(transitionDuration, 200);
   const countdownSeconds = state?.countdownTo
     ? Math.max(0, Math.ceil((new Date(state.countdownTo).getTime() - now.getTime()) / 1000))
     : 0;
@@ -254,8 +268,32 @@ export function OutputView() {
         : '',
   };
 
+  // Lyric Flow: the whole show (Screen controls) or a theme's slides, for song lyrics and scripture.
+  const lyricFlow = (() => {
+    if (!state || quick || !slide || !currentSlide) return null;
+    if (currentSlide.itemType !== 'song' && currentSlide.itemType !== 'scripture') return null;
+    if (layout?.screenTransition !== 'lyric-flow' && !currentSlide.slide.lyricFlow) return null;
+    const blocks: LyricFlowBlock[] = [];
+    let current = 0;
+    state.slides.forEach((entry, position) => {
+      if (entry.itemId !== currentSlide.itemId) return;
+      if (position === state.index) current = blocks.length;
+      blocks.push({ key: String(position), text: resolveTemplateVariables(slideText(entry.slide), variables) });
+    });
+    const textElement = mainTextElement(currentSlide.slide);
+    return {
+      blocks,
+      current,
+      settings: mergeLyricFlow(layout?.lyricFlow, currentSlide.slide.lyricFlow),
+      fontFamily: textElement?.fontFamily,
+      fontWeight: textElement?.fontWeight,
+      color: textElement?.color,
+    };
+  })();
+
   // Lyric scrolling applies to songs and scripture while no quick screen is up.
   const lyricScroll = (() => {
+    if (lyricFlow) return null;
     if (!state || !layout?.lyricScroll || quick || !slide || !currentSlide) return null;
     if (currentSlide.itemType !== 'song' && currentSlide.itemType !== 'scripture') return null;
     const blocks: LyricBlock[] = [];
@@ -296,10 +334,12 @@ export function OutputView() {
       <div className="output-profile" style={outputStyle}>
         {slide ? (
           <>
+            {/* Keyed on the effective background only: an inherited (carried-over) background,
+                including a playing video, stays mounted across slide changes. */}
             <div
-              className="output-background"
+              className={`output-background ${effectiveTransition === 'cut' ? 'transition-cut' : ''}`}
               key={backgroundKey}
-              style={{ ['--output-transition-duration' as string]: `${Math.max(transitionDuration, 200)}ms` }}
+              style={{ ['--output-transition-duration' as string]: `${backgroundDuration}ms` }}
             >
               <SlideBackgroundView
                 slide={slide}
@@ -309,8 +349,20 @@ export function OutputView() {
                 mediaTrim={state?.mediaTrim}
               />
             </div>
-            {lyricScroll ? (
-              // Proclaim-style: lyrics glide up; the next verse waits below, smaller and dimmer.
+            {lyricFlow ? (
+              state?.clear ? null : (
+                <LyricFlowView
+                  blocks={lyricFlow.blocks}
+                  current={lyricFlow.current}
+                  settings={lyricFlow.settings}
+                  fontFamily={lyricFlow.fontFamily}
+                  fontWeight={lyricFlow.fontWeight}
+                  color={lyricFlow.color}
+                  style={{ zIndex: 10 }}
+                />
+              )
+            ) : lyricScroll ? (
+              // Scrolling lyrics: they glide up; the next verse waits below, smaller and dimmer.
               state?.clear ? null : (
                 <LyricScroll
                   blocks={lyricScroll.blocks}
@@ -322,23 +374,27 @@ export function OutputView() {
                 />
               )
             ) : (
-              <div
-                className={`output-fade transition-${effectiveTransition}`}
-                key={quick ? `quick-${quick.id}` : `${state?.index}-${slide.id}`}
-                style={{ ['--output-transition-duration' as string]: `${transitionDuration}ms` }}
+              <ContentCrossfade
+                contentKey={quick ? `quick-${quick.id}` : `${state?.index}-${slide.id}`}
+                duration={screenTransition === 'transition' ? transitionDuration : 0}
               >
-                <SlideView
-                  slide={contentSlide ?? slide}
-                  resolveMedia={resolve}
-                  resolveMediaKind={kind}
-                  variables={variables}
-                  mediaTrim={state?.mediaTrim}
-                  layout={layout}
-                  background="transparent"
-                  renderBackground={false}
-                  animate
-                />
-              </div>
+                <div
+                  className={`output-fade transition-${effectiveTransition}`}
+                  style={{ ['--output-transition-duration' as string]: `${transitionDuration}ms` }}
+                >
+                  <SlideView
+                    slide={contentSlide ?? slide}
+                    resolveMedia={resolve}
+                    resolveMediaKind={kind}
+                    variables={variables}
+                    mediaTrim={state?.mediaTrim}
+                    layout={layout}
+                    background="transparent"
+                    renderBackground={false}
+                    animate
+                  />
+                </div>
+              </ContentCrossfade>
             )}
             {state?.logo?.startsWith('data:image') ? (
               <div className="logo-screen"><img src={state.logo} alt="" /></div>
@@ -382,6 +438,56 @@ export function OutputView() {
       {safeArea ? <SafeAreaGuide /> : null}
     </div>
     </MediaPlaybackProvider>
+  );
+}
+
+/**
+ * Renders the current slide content keyed by contentKey. With a duration, the previous
+ * content stays on top of the incoming one and fades out, so the two crossfade.
+ */
+function ContentCrossfade({
+  contentKey,
+  duration,
+  children,
+}: {
+  contentKey: string;
+  duration: number;
+  children: ReactNode;
+}) {
+  const [shownKey, setShownKey] = useState(contentKey);
+  const [outgoing, setOutgoing] = useState<{ key: string; node: ReactNode } | null>(null);
+  // The content from the last committed render, i.e. what is on screen right now.
+  const committed = useRef<ReactNode>(children);
+  useEffect(() => {
+    committed.current = children;
+  });
+
+  // React's "adjust state while rendering" pattern: when the key changes, the old content becomes outgoing.
+  if (shownKey !== contentKey) {
+    setShownKey(contentKey);
+    setOutgoing(duration > 0 ? { key: shownKey, node: committed.current } : null);
+  }
+
+  useEffect(() => {
+    if (!outgoing) return;
+    const timer = window.setTimeout(() => setOutgoing(null), duration);
+    return () => window.clearTimeout(timer);
+  }, [outgoing, duration]);
+
+  return (
+    <>
+      <div className="output-crossfade-layer" key={contentKey}>{children}</div>
+      {outgoing && duration > 0 ? (
+        <div
+          className="output-crossfade-layer output-crossfade-out"
+          key={`out-${outgoing.key}`}
+          style={{ ['--output-transition-duration' as string]: `${duration}ms` }}
+          aria-hidden="true"
+        >
+          {outgoing.node}
+        </div>
+      ) : null}
+    </>
   );
 }
 

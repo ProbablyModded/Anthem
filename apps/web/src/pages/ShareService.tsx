@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { CalendarDays, Clock, LockKeyhole, Music2 } from 'lucide-react';
 import type { Media, Service, ServiceItem, ServiceSection } from '@anthem/shared';
+import { builtInBackgroundUrl, findBuiltInBackground } from '@anthem/shared';
 import { formatDate } from '../api';
 import { SlideView } from '@anthem/renderer';
 
@@ -38,11 +39,13 @@ export function ShareService() {
 
   const mediaById = useMemo(() => new Map((data?.media ?? []).map((item) => [item.id, item])), [data]);
   const resolveMedia = (mediaId: string) => {
+    const builtIn = builtInBackgroundUrl(mediaId);
+    if (builtIn) return builtIn;
     const item = mediaById.get(mediaId);
     if (!item) return undefined;
     return `/api/share/${encodeURIComponent(token)}/media/${encodeURIComponent(item.id)}`;
   };
-  const resolveMediaKind = (mediaId: string) => mediaById.get(mediaId)?.kind;
+  const resolveMediaKind = (mediaId: string) => mediaById.get(mediaId)?.kind ?? findBuiltInBackground(mediaId)?.kind;
 
   if (loading) {
     return (

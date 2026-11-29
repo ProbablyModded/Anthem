@@ -1,5 +1,23 @@
 import { THEMES, getThemes, setCustomThemeRegistry } from './defaults.js';
-import type { Slide, SlideBackground, TextElement, TextShadow } from './types.js';
+import type { ServiceItemType, Slide, SlideBackground, TextElement, TextShadow } from './types.js';
+import { isLabelCorner, isSectionLabelElement, type LabelCorner } from './sectionLabels.js';
+import { sanitizeLyricFlow, type LyricFlowSettings } from './lyricFlow.js';
+
+/** Item types a content template can be made for (notes have no slides). */
+export const CONTENT_TEMPLATE_TYPES: Array<Exclude<ServiceItemType, 'note'>> = ['song', 'scripture', 'slides', 'media'];
+
+/** The default content template for each item type, by style id (kept in settings). */
+export type DefaultContentTemplates = Partial<Record<Exclude<ServiceItemType, 'note'>, string>>;
+
+export function sanitizeDefaultContentTemplates(value: unknown): DefaultContentTemplates {
+  const raw = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  const output: DefaultContentTemplates = {};
+  for (const type of CONTENT_TEMPLATE_TYPES) {
+    const id = raw[type];
+    if (typeof id === 'string' && /^[a-z0-9_-]{1,80}$/i.test(id)) output[type] = id;
+  }
+  return output;
+}
 
 /**
  * Saved slide styles. A theme sets the background, transition, text placement
@@ -42,6 +60,14 @@ export interface SlideStyle {
   text: SlideStyleText;
   /** Show the small section label above lyrics/scripture. */
   showLabel: boolean;
+  /** Corner the section label sits in (unset: where each slide already has it). */
+  labelPosition?: LabelCorner;
+  /** Present this theme's lyrics with Lyric Flow (current + upcoming lyrics), with these settings. */
+  lyricFlow?: LyricFlowSettings & { enabled: boolean };
+  /** A built-in theme that has been edited (Settings keeps the changes; it can be restored). */
+  customized?: boolean;
+  /** Content templates: the item type this was made for (song, scripture…). */
+  itemType?: Exclude<ServiceItemType, 'note'>;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -88,8 +114,39 @@ export function defaultStyleText(overrides: Partial<SlideStyleText> = {}): Slide
   };
 }
 
-/** The four classic themes as full styles (with any color/font tweaks from Settings). */
-export function builtInStyles(): SlideStyle[] {
+/**
+ * Edits to the built-in themes and the ones that were deleted (Settings key `builtInStyles`).
+ * Built-ins stay registered for slide generation even when hidden from the list.
+ */
+export interface BuiltInStyleState {
+  overrides: Record<string, SlideStyle>;
+  deleted: string[];
+}
+
+let builtInState: BuiltInStyleState = { overrides: {}, deleted: [] };
+
+export function sanitizeBuiltInStyleState(value: unknown): BuiltInStyleState {
+  const raw = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  const ids = new Set(THEMES.map((theme) => theme.id));
+  const overrides: Record<string, SlideStyle> = {};
+  const rawOverrides = (raw.overrides && typeof raw.overrides === 'object' ? raw.overrides : {}) as Record<string, unknown>;
+  for (const [id, style] of Object.entries(rawOverrides)) {
+    if (ids.has(id)) overrides[id] = { ...sanitizeSlideStyle({ ...(style as object), kind: 'theme' }, id), builtIn: true, customized: true };
+  }
+  const deleted = Array.isArray(raw.deleted) ? raw.deleted.filter((id): id is string => typeof id === 'string' && ids.has(id)) : [];
+  return { overrides, deleted: [...new Set(deleted)] };
+}
+
+export function setBuiltInStyleState(state: BuiltInStyleState | null | undefined): void {
+  builtInState = sanitizeBuiltInStyleState(state);
+}
+
+export function getBuiltInStyleState(): BuiltInStyleState {
+  return builtInState;
+}
+
+/** The built-in themes as shipped (with any color/font tweaks from Settings), ignoring edits. */
+export function defaultBuiltInStyles(): SlideStyle[] {
   return getThemes()
     .filter((theme) => THEMES.some((builtIn) => builtIn.id === theme.id))
     .map((theme) => ({
@@ -109,6 +166,13 @@ export function builtInStyles(): SlideStyle[] {
         shadow: { x: 0, y: 4, blur: 16, color: theme.id === 'clean' ? 'rgba(15,23,42,0.12)' : 'rgba(0,0,0,0.45)' },
       }),
     }));
+}
+
+/** The built-in themes as the organization has them: edited versions, deleted ones left out. */
+export function builtInStyles(): SlideStyle[] {
+  return defaultBuiltInStyles()
+    .filter((style) => !builtInState.deleted.includes(style.id))
+    .map((style) => builtInState.overrides[style.id] ?? style);
 }
 
 function sanitizeBackground(value: unknown): SlideBackground | null {
@@ -157,6 +221,11 @@ export function sanitizeSlideStyle(value: unknown, id: string): SlideStyle {
         : undefined,
     accent: color(raw.accent, '#7dd3fc'),
     showLabel: raw.showLabel !== false,
+    labelPosition: isLabelCorner(raw.labelPosition) ? raw.labelPosition : undefined,
+    lyricFlow:
+      raw.lyricFlow && typeof raw.lyricFlow === 'object'
+        ? { ...sanitizeLyricFlow(raw.lyricFlow), enabled: (raw.lyricFlow as { enabled?: unknown }).enabled === true }
+        : undefined,
     box: { x, y, width: num(box.width, 40, 1920 - x, 1640), height: num(box.height, 40, 1080 - y, 760) },
     text: {
       fontFamily: str(text.fontFamily, 200).trim() || base.fontFamily,
@@ -178,6 +247,7 @@ export function sanitizeSlideStyle(value: unknown, id: string): SlideStyle {
         color: color(shadow.color, 'rgba(0,0,0,0.45)'),
       },
     },
+    itemType: CONTENT_TEMPLATE_TYPES.find((type) => type === raw.itemType),
     createdAt: str(raw.createdAt, 40) || undefined,
     updatedAt: str(raw.updatedAt, 40) || undefined,
   };
@@ -217,8 +287,61 @@ export function findSlideStyle(id: string): SlideStyle | undefined {
 }
 
 function isLabelElement(slide: Slide, element: TextElement): boolean {
-  const label = slide.label.replace(/\s*\(cont\.\)\s*$/i, '').trim().toLowerCase();
-  return Boolean(label) && element.text.trim().toLowerCase() === label;
+  return isSectionLabelElement(slide, element);
+}
+
+/** The slide's main text box: the largest text element that is not the section label. */
+export function mainTextElement(slide: Slide): TextElement | null {
+  return slide.elements
+    .filter((element): element is TextElement => element.type === 'text' && !isLabelElement(slide, element))
+    .reduce<TextElement | null>((best, element) => (!best || element.width * element.height > best.width * best.height ? element : best), null);
+}
+
+/**
+ * Captures a slide's look as a content template: the main text box's placement and text
+ * styling, the section label's color, the transition and (optionally) the background.
+ * `preferElementId` picks the text element to capture (the selected one), when it is text.
+ * Returns null when the slide has no text to capture.
+ */
+export function captureSlideStyle(
+  slide: Slide,
+  options: { name: string; itemType?: SlideStyle['itemType']; includeBackground?: boolean; preferElementId?: string | null },
+): Omit<SlideStyle, 'id'> | null {
+  const preferred = slide.elements.find(
+    (element): element is TextElement => element.type === 'text' && element.id === options.preferElementId && !isLabelElement(slide, element),
+  );
+  const main = preferred ?? mainTextElement(slide);
+  if (!main) return null;
+  const label = slide.elements.find((element): element is TextElement => element.type === 'text' && isLabelElement(slide, element));
+  const background = options.includeBackground && slide.background ? { ...slide.background } : null;
+  return {
+    name: options.name.trim().slice(0, 80) || 'Untitled template',
+    kind: background ? 'theme' : 'template',
+    background,
+    transition: slide.transition ?? 'fade',
+    ...(slide.transitionDuration !== undefined ? { transitionDuration: slide.transitionDuration } : {}),
+    accent: label?.color ?? '#7dd3fc',
+    // Labels are kept (never removed) so applying a template only ever restyles.
+    showLabel: true,
+    labelPosition: slide.labelPosition,
+    box: { x: main.x, y: main.y, width: main.width, height: main.height },
+    itemType: options.itemType,
+    text: defaultStyleText({
+      fontFamily: main.fontFamily,
+      fontSize: main.fontSize,
+      fontWeight: main.fontWeight ?? 700,
+      italic: Boolean(main.italic),
+      uppercase: false,
+      color: main.color,
+      align: main.align ?? 'center',
+      verticalAlign: main.verticalAlign ?? 'middle',
+      lineHeight: main.lineHeight ?? 1.14,
+      letterSpacing: main.letterSpacing ?? 0,
+      outlineWidth: main.outlineWidth ?? 0,
+      outlineColor: main.outlineColor ?? '#000000',
+      shadow: main.shadow ? { ...main.shadow } : { x: 0, y: 0, blur: 0, color: 'transparent' },
+    }),
+  };
 }
 
 /**
@@ -263,6 +386,14 @@ export function applySlideStyle(slide: Slide, style: SlideStyle): Slide {
       return { ...element, fontFamily: style.text.fontFamily, color: style.text.color };
     });
   const next: Slide = { ...slide, elements, transition: style.transition };
+  if (style.labelPosition) next.labelPosition = style.labelPosition;
+  // Lyric Flow travels with the theme: turned on (with its settings) or off on each slide.
+  if (style.kind === 'theme' || style.lyricFlow) {
+    if (style.lyricFlow?.enabled) {
+      const { enabled: _enabled, ...settings } = style.lyricFlow;
+      next.lyricFlow = settings;
+    } else delete next.lyricFlow;
+  }
   if (style.transitionDuration !== undefined) next.transitionDuration = style.transitionDuration;
   if (style.kind === 'theme' && style.background) {
     next.background = { ...style.background };

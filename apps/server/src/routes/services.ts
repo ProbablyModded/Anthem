@@ -10,6 +10,7 @@ import type {
   ServiceItemType,
   ServiceSection,
   Slide,
+  SlideStyle,
   SnapshotPayload,
   Media,
 } from '@anthem/shared';
@@ -22,6 +23,7 @@ import {
   songItemMeta,
   applySlideStyle,
   findSlideStyle,
+  isBuiltInBackgroundId,
   createSlidesFromSong,
   sanitizeSlides,
 } from '@anthem/shared';
@@ -33,6 +35,7 @@ import { toComment, toCustomFont, toMedia, toService, toServiceItem, toSnapshot,
 import { notifyMentions } from '../notify.js';
 import { emitWebhook } from '../webhooks.js';
 import { broadcastItemUpdate, broadcastServiceUpdate } from './presence.js';
+import { defaultContentTemplates, defaultServiceTime, requireSignoff } from './settings.js';
 
 const itemTypes: ServiceItemType[] = ['song', 'scripture', 'media', 'slides', 'note'];
 const itemSections: ServiceSection[] = ['pre', 'warmup', 'service', 'post'];
@@ -110,9 +113,19 @@ function getMedia(id: string): Media | null {
 }
 
 /** A saved (custom) theme restyles generated slides fully: placement, fonts, transition, background. */
-function withSavedStyle(slides: Slide[], themeId: string): Slide[] {
+function withThemeStyle(slides: Slide[], themeId: string): Slide[] {
   const style = findSlideStyle(themeId);
-  return style && !style.builtIn ? slides.map((slide) => applySlideStyle(slide, style)) : slides;
+  return style && (!style.builtIn || style.customized) ? slides.map((slide) => applySlideStyle(slide, style)) : slides;
+}
+
+/**
+ * The content template a new item starts with: the one the request names, otherwise the
+ * default for the item's type (Settings). `contentTemplateId: null` asks for none.
+ */
+function contentTemplateFor(type: ServiceItemType, body: Record<string, unknown>): SlideStyle | null {
+  if (type === 'note' || body.contentTemplateId === null) return null;
+  const id = typeof body.contentTemplateId === 'string' ? body.contentTemplateId : defaultContentTemplates()[type];
+  return id ? (findSlideStyle(id) ?? null) : null;
 }
 
 function buildSlidesForNewItem(
@@ -120,8 +133,14 @@ function buildSlidesForNewItem(
   body: Record<string, unknown>,
   sourceId: string | null,
   themeId: string,
+  contentTemplate: SlideStyle | null = null,
 ) {
   if (Array.isArray(body.slides) && body.slides.length > 0) return sanitizeSlides(body.slides);
+  // The item's content template restyles generated slides (text only changes for UPPERCASE templates).
+  const withSavedStyle = (slides: Slide[], styleId: string) => {
+    const styled = withThemeStyle(slides, styleId);
+    return contentTemplate ? styled.map((slide) => applySlideStyle(slide, contentTemplate)) : styled;
+  };
 
   const generationOptions = {
     maxLines: typeof body.maxLines === 'number' ? body.maxLines : undefined,
@@ -141,7 +160,9 @@ function buildSlidesForNewItem(
   if (type === 'media' && sourceId) {
     const media = getMedia(sourceId);
     if (!media) return null;
-    return createSlidesFromMedia(media, themeId);
+    // Media slides keep their picture: only a background-free template restyles their text.
+    const slides = createSlidesFromMedia(media, themeId);
+    return contentTemplate?.kind === 'template' ? slides.map((slide) => applySlideStyle(slide, contentTemplate)) : slides;
   }
 
   if (type === 'scripture') {
@@ -158,7 +179,7 @@ function buildSlidesForNewItem(
 
   if (type === 'note') return [];
 
-  return [createSlide(themeId)];
+  return withSavedStyle([createSlide(themeId)], themeId);
 }
 
 function shareToken(serviceId: string): string | null {
@@ -312,7 +333,8 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
       typeof body.serviceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.serviceDate)
         ? body.serviceDate
         : new Date().toISOString().slice(0, 10);
-    const serviceTime = isTime(body.serviceTime) ? body.serviceTime : '';
+    // Unset = the church's default start time (Settings); an explicit '' keeps it blank.
+    const serviceTime = isTime(body.serviceTime) ? body.serviceTime : body.serviceTime === '' ? '' : defaultServiceTime();
     let items: Array<Record<string, unknown>> = [];
     try {
       const parsed = JSON.parse(String(template.items ?? '[]'));
@@ -382,7 +404,8 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
       typeof body.serviceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.serviceDate)
         ? body.serviceDate
         : new Date().toISOString().slice(0, 10);
-    const serviceTime = isTime(body.serviceTime) ? body.serviceTime : '';
+    // Unset = the church's default start time (Settings); an explicit '' keeps it blank.
+    const serviceTime = isTime(body.serviceTime) ? body.serviceTime : body.serviceTime === '' ? '' : defaultServiceTime();
     const id = randomUUID();
     const now = new Date().toISOString();
     db.prepare(
@@ -765,10 +788,6 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
       updates.push('notes = ?');
       values.push(body.notes.slice(0, 20000));
     }
-    if (body.checklist && typeof body.checklist === 'object' && !Array.isArray(body.checklist)) {
-      updates.push('checklist = ?');
-      values.push(JSON.stringify(body.checklist));
-    }
     if (typeof body.spotifyPlaylistId === 'string' || body.spotifyPlaylistId === null) {
       updates.push('spotify_playlist_id = ?');
       values.push(typeof body.spotifyPlaylistId === 'string' ? body.spotifyPlaylistId.slice(0, 200) : '');
@@ -808,7 +827,8 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
     const section = isSection(body.section) ? body.section : 'service';
     const sourceId = typeof body.sourceId === 'string' ? body.sourceId : null;
     const themeId = typeof body.themeId === 'string' ? body.themeId : 'midnight';
-    const slides = buildSlidesForNewItem(type, body, sourceId, themeId);
+    const contentTemplate = contentTemplateFor(type, body);
+    const slides = buildSlidesForNewItem(type, body, sourceId, themeId, contentTemplate);
     if (slides === null) return reply.code(400).send({ error: 'The selected library item was not found.' });
 
     let title =
@@ -846,6 +866,7 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
         copyright: String(songRow.copyright ?? ''),
       };
     }
+    if (contentTemplate && !(Array.isArray(body.slides) && body.slides.length > 0)) meta = { ...meta, contentTemplateId: contentTemplate.id };
 
     const itemId = randomUUID();
     const now = new Date().toISOString();
@@ -1036,6 +1057,9 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
   app.post('/api/services/:id/approvals', { preHandler: requireAuth }, async (request, reply) => {
     const { id } = request.params as { id: string };
     if (!serviceById(id)) return reply.code(404).send({ error: 'Service not found.' });
+    if (!requireSignoff()) {
+      return reply.code(409).send({ error: 'Sign-off is turned off in Settings, so no approval is needed.' });
+    }
     const body = (request.body ?? {}) as { note?: unknown };
     const now = new Date().toISOString();
     db.prepare(
@@ -1080,10 +1104,24 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
     const items = itemsFor(id);
     if (items.length === 0) return reply.code(400).send({ error: 'Add at least one item before publishing.' });
 
+    // "Require sign-off for changes": someone must have signed off since the latest change.
+    if (requireSignoff()) {
+      const fresh = db
+        .prepare('SELECT COUNT(*) AS count FROM service_approvals WHERE service_id = ? AND created_at >= ?')
+        .get(id, service.updatedAt) as { count: number };
+      if (Number(fresh.count) === 0) {
+        return reply
+          .code(409)
+          .send({ error: 'This service needs a sign-off after its latest changes before it can be published.' });
+      }
+    }
+
     const mediaIds = collectServiceMediaIds(items);
     const media: Media[] = [];
     const notReady: string[] = [];
     for (const mediaId of mediaIds) {
+      // Built-in backgrounds ship with the web app and the presenter; they are not library media.
+      if (isBuiltInBackgroundId(mediaId)) continue;
       const item = getMedia(mediaId);
       if (!item) {
         notReady.push('A media file referenced by this service is missing.');

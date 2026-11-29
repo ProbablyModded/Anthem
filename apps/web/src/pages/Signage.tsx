@@ -2,10 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { Circle } from 'lucide-react';
 import type { Media, Service, ServiceItem, SignageManifest, Slide } from '@anthem/shared';
+import { builtInBackgroundUrl, findBuiltInBackground } from '@anthem/shared';
 import { SlideView } from '@anthem/renderer';
 import { useCustomFonts } from '../fonts';
 import { SignFrame, SignRenderer } from '../signage/SignRenderer';
 import '../signage/signage.css';
+
+/** The Android TV signage app loads this page with ?tv=1: built-in motion uses its H.264 copy there. */
+const ON_TV = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('tv') === '1';
 
 interface ScreenPayload {
   screen: {
@@ -76,7 +80,8 @@ function SignPlayer({ token, initial }: { token: string; initial: ScreenPayload 
 
   const mediaById = useMemo(() => new Map(payload.media.map((item) => [item.id, item])), [payload.media]);
   const resolveMedia = (mediaId: string) =>
-    mediaById.has(mediaId) ? `/api/signage/public/${encodeURIComponent(token)}/media/${encodeURIComponent(mediaId)}` : undefined;
+    builtInBackgroundUrl(mediaId, { tv: ON_TV }) ??
+    (mediaById.has(mediaId) ? `/api/signage/public/${encodeURIComponent(token)}/media/${encodeURIComponent(mediaId)}` : undefined);
 
   return (
     <div className="sign-player">
@@ -87,7 +92,7 @@ function SignPlayer({ token, initial }: { token: string; initial: ScreenPayload 
             playlists={manifest.playlists}
             widgets={manifest.widgets}
             resolveMedia={resolveMedia}
-            mediaKind={(mediaId) => mediaById.get(mediaId)?.kind}
+            mediaKind={(mediaId) => mediaById.get(mediaId)?.kind ?? findBuiltInBackground(mediaId)?.kind}
             churchName={manifest.churchName}
             audio
           />
@@ -238,8 +243,8 @@ export function Signage() {
       ? `/api/signage/public/${encodeURIComponent(token)}/media`
       : `/api/share/${encodeURIComponent(token)}/media`;
   const resolveMedia = (mediaId: string) =>
-    mediaById.has(mediaId) ? `${mediaBase}/${encodeURIComponent(mediaId)}` : undefined;
-  const resolveMediaKind = (mediaId: string) => mediaById.get(mediaId)?.kind;
+    builtInBackgroundUrl(mediaId, { tv: ON_TV }) ?? (mediaById.has(mediaId) ? `${mediaBase}/${encodeURIComponent(mediaId)}` : undefined);
+  const resolveMediaKind = (mediaId: string) => mediaById.get(mediaId)?.kind ?? findBuiltInBackground(mediaId)?.kind;
   const safeIndex = data && data.slides.length > 0 ? index % data.slides.length : 0;
   const current = data?.slides[safeIndex] ?? null;
   const variables = {

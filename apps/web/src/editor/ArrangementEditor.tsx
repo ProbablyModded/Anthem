@@ -3,6 +3,7 @@ import type * as React from 'react';
 import { Copy, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { SongArrangement, SongGroup } from '@anthem/shared';
 import { groupColor, groupShortLabel } from '@anthem/shared';
+import { useSectionColors } from '../sectionColors';
 
 /**
  * ProPresenter-style arrangement editing: a Groups row of the song's labeled
@@ -22,6 +23,7 @@ export function ArrangementEditor({
   onCreate,
   onRename,
   onDelete,
+  actions,
 }: {
   groups: SongGroup[];
   arrangements: SongArrangement[];
@@ -34,6 +36,8 @@ export function ArrangementEditor({
   onCreate?: (name: string, order: string[]) => void;
   onRename?: (id: string, name: string) => void;
   onDelete?: (id: string) => void;
+  /** Extra controls shown after the order strip (compact: on the same line). */
+  actions?: React.ReactNode;
 }) {
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const [moving, setMoving] = useState<number | null>(null);
@@ -102,6 +106,7 @@ export function ArrangementEditor({
     onOrder(next);
   };
 
+  const sectionColors = useSectionColors();
   const chip = (key: string, groupId: string, children: React.ReactNode, extra: React.HTMLAttributes<HTMLSpanElement> = {}) => {
     const label = labels.get(groupId) ?? 'Missing';
     return (
@@ -110,17 +115,15 @@ export function ArrangementEditor({
         {...extra}
         className={`group-chip ${extra.className ?? ''}`}
         style={{ ['--group-color' as string]: groupColor(label) }}
-        title={label}
+        title={`${label} (right-click to change the color)`}
+        onContextMenu={(event) => sectionColors.openMenu(event, label)}
       >
         {children}
       </span>
     );
   };
 
-  return (
-    <div className={`arrangement-editor ${compact ? 'compact' : ''}`}>
-      <div className="arrangement-editor-row">
-        <span className="arrangement-editor-label">Arrangement</span>
+  const picker = (
         <div className="arrangement-picker">
           <select value={active?.id ?? ''} onChange={(event) => onSwitch(event.target.value)} aria-label="Arrangement">
             {arrangements.map((entry) => (
@@ -181,11 +184,10 @@ export function ArrangementEditor({
             </button>
           ) : null}
         </div>
-      </div>
+  );
 
-      <div className="arrangement-editor-row">
-        <span className="arrangement-editor-label">Song components</span>
-        <div className="group-chips">
+  const sourceChips = (
+        <div className="group-chips" aria-label="Song components">
           {groups.map((group) =>
             chip(
               group.id,
@@ -214,14 +216,14 @@ export function ArrangementEditor({
             ),
           )}
         </div>
-      </div>
+  );
 
-      <div className="arrangement-editor-row strip-heading">
-        <span className="arrangement-editor-label">Arrangement</span>
-        <span className="arrangement-editor-hint">Drag to reorder · click a song component above to add it · ✕ only removes it from this arrangement</span>
-      </div>
+  const stripHint = 'Drag to reorder · click a song component to add it · ✕ only removes it from this arrangement';
+  const strip = (
       <div
         ref={stripRef}
+        title={compact ? stripHint : undefined}
+        aria-label="Arrangement order"
         className={`arrangement-strip ${dropIndex === order.length ? 'drop-end' : ''} ${moving !== null ? 'reordering' : ''}`}
         onDragOver={(event) => {
           if (readOnly) return;
@@ -284,6 +286,42 @@ export function ArrangementEditor({
           ),
         )}
       </div>
+  );
+
+  if (compact) {
+    // Two lines: arrangement picker + song components; then the order strip + actions (e.g. Save).
+    return (
+      <div className="arrangement-editor compact">
+        <div className="arrangement-line">
+          {picker}
+          {sourceChips}
+        </div>
+        <div className="arrangement-line">
+          {strip}
+          {actions ? <div className="arrangement-line-actions">{actions}</div> : null}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="arrangement-editor">
+      <div className="arrangement-editor-row">
+        <span className="arrangement-editor-label">Arrangement</span>
+        {picker}
+      </div>
+
+      <div className="arrangement-editor-row">
+        <span className="arrangement-editor-label">Song components</span>
+        {sourceChips}
+      </div>
+
+      <div className="arrangement-editor-row strip-heading">
+        <span className="arrangement-editor-label">Arrangement</span>
+        <span className="arrangement-editor-hint">{stripHint.replace('click a song component', 'click a song component above')}</span>
+      </div>
+      {strip}
+      {actions}
     </div>
   );
 }

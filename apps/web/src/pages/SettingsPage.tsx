@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type * as React from 'react';
-import { Database, Download, FileSpreadsheet, KeyRound, MonitorPlay, Palette, Server, ShieldCheck, Upload } from 'lucide-react';
+import { Clock, Database, Download, FileSpreadsheet, KeyRound, MonitorPlay, Palette, Server, ShieldCheck, Upload } from 'lucide-react';
 import { FONT_STACKS, setThemeOverrides, THEMES } from '@anthem/shared';
 import type { ThemeOverrides } from '@anthem/shared';
 import { api, formatDate, formatDateTime } from '../api';
@@ -13,6 +13,9 @@ export function SettingsPage() {
   const { user, refresh } = useAuth();
   const { notify } = useToast();
   const [churchName, setChurchName] = useState('');
+  const [defaultServiceTime, setDefaultServiceTime] = useState('10:30');
+  const [requireSignoff, setRequireSignoff] = useState(false);
+  const [savingServiceDefaults, setSavingServiceDefaults] = useState(false);
   const [themes, setThemes] = useState<ThemeOverrides>({});
   const [loading, setLoading] = useState(true);
   const [savingName, setSavingName] = useState(false);
@@ -101,9 +104,11 @@ export function SettingsPage() {
   const isAdmin = user?.role === 'admin';
 
   useEffect(() => {
-    api<{ settings: { churchName: string; themes?: ThemeOverrides } }>('/api/settings')
+    api<{ settings: { churchName: string; themes?: ThemeOverrides; defaultServiceTime?: string; requireSignoff?: boolean } }>('/api/settings')
       .then((data) => {
         setChurchName(data.settings.churchName);
+        setDefaultServiceTime(data.settings.defaultServiceTime || '10:30');
+        setRequireSignoff(Boolean(data.settings.requireSignoff));
         setThemes(data.settings.themes ?? {});
         setThemeOverrides(data.settings.themes ?? {});
       })
@@ -331,6 +336,19 @@ export function SettingsPage() {
       notify(error instanceof Error ? error.message : 'Could not save settings.', 'error');
     } finally {
       setSavingName(false);
+    }
+  };
+
+  const saveServiceDefaults = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSavingServiceDefaults(true);
+    try {
+      await api('/api/settings', { method: 'PUT', body: { defaultServiceTime, requireSignoff } });
+      notify('Service settings saved.', 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not save service settings.', 'error');
+    } finally {
+      setSavingServiceDefaults(false);
     }
   };
 
@@ -688,6 +706,49 @@ export function SettingsPage() {
             {isAdmin ? (
               <button type="submit" className="button primary align-self-start" disabled={savingName}>
                 {savingName ? 'Saving…' : 'Save church name'}
+              </button>
+            ) : (
+              <p className="muted">Only administrators can change this.</p>
+            )}
+          </form>
+        </section>
+
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <span className="eyebrow">Planning</span>
+              <h2>Services</h2>
+            </div>
+            <Clock size={20} className="muted-icon" />
+          </div>
+          <form className="form-stack" onSubmit={saveServiceDefaults}>
+            <Field label="Default service time" hint="New services start at this time. Existing services keep theirs.">
+              <input
+                type="time"
+                value={defaultServiceTime}
+                onChange={(event) => setDefaultServiceTime(event.target.value)}
+                disabled={!isAdmin}
+                required
+              />
+            </Field>
+            <label className="toggle-row" title="When on, publishing needs a team sign-off made after the latest changes.">
+              <span>
+                Require sign-off for changes
+                <small className="muted" style={{ display: 'block' }}>
+                  When on, someone must approve a service after its latest changes before it can be published. When off,
+                  sign-off is hidden and nothing needs approval.
+                </small>
+              </span>
+              <input
+                type="checkbox"
+                checked={requireSignoff}
+                onChange={(event) => setRequireSignoff(event.target.checked)}
+                disabled={!isAdmin}
+              />
+            </label>
+            {isAdmin ? (
+              <button type="submit" className="button primary align-self-start" disabled={savingServiceDefaults}>
+                {savingServiceDefaults ? 'Saving…' : 'Save service settings'}
               </button>
             ) : (
               <p className="muted">Only administrators can change this.</p>

@@ -1,4 +1,4 @@
-import { createSlide, createTextElement, getTheme } from './defaults.js';
+import { createSlide, createTextElement, getTheme, getThemes } from './defaults.js';
 import type { Media, ServiceItem, Slide, Song } from './types.js';
 import { arrangeSongSlides } from './arrangement.js';
 
@@ -226,14 +226,31 @@ export function itemBackground(meta: Record<string, unknown> | undefined): Slide
  * background; otherwise it carries over the last background shown before it.
  * Returns the items with each slide's background filled in.
  */
+/** The plain colors a new slide gets from the built-in themes (i.e. nobody chose them). */
+const DEFAULT_THEME_BACKGROUNDS = new Set(getThemes().map((theme) => theme.background.toLowerCase()));
+
+/**
+ * Whether a slide carries over the current background cue instead of showing its own.
+ * Explicit flags win. Older slides without a flag carry over when their background is
+ * still the untouched theme default, so a background set on one slide acts as a cue
+ * that stays until a later slide sets a different one.
+ */
+export function slideInheritsBackground(slide: Slide): boolean {
+  if (slide.inheritBackground !== undefined) return slide.inheritBackground;
+  return slide.background.type === 'color' && DEFAULT_THEME_BACKGROUNDS.has(slide.background.color.toLowerCase());
+}
+
 export function resolveSlideBackgrounds<T extends { slides: Slide[]; meta?: Record<string, unknown> }>(items: T[]): T[] {
   let previous: Slide['background'] | null = null;
   return items.map((item) => {
     const assigned = itemBackground(item.meta);
     const slides = item.slides.map((slide) => {
-      const background = slide.inheritBackground ? (assigned ?? previous ?? slide.background) : slide.background;
+      const source = slideInheritsBackground(slide) ? (assigned ?? previous) : null;
+      const background = source ?? slide.background;
       previous = background;
-      return background === slide.background ? slide : { ...slide, background };
+      if (background === slide.background && Boolean(slide.inheritBackground) === Boolean(source)) return slide;
+      // Mark carried-over slides so previews can show the background is inherited.
+      return { ...slide, background, inheritBackground: Boolean(source) };
     });
     return { ...item, slides };
   });

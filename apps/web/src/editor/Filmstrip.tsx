@@ -1,9 +1,28 @@
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { ChevronLeft, ChevronRight, Copy, Plus, Trash2 } from 'lucide-react';
 import type { MediaKind, Slide } from '@anthem/shared';
 import { SlideThumbnail } from '@anthem/renderer';
+import { groupColor } from '@anthem/shared';
+import { useSectionColors } from '../sectionColors';
+
+const THUMB_MIN = 90;
+const THUMB_MAX = 360;
+const THUMB_DEFAULT = 132;
+const THUMB_KEY = 'anthem.web.filmstripThumb';
+
+function readThumbWidth(): number {
+  try {
+    const value = Number(localStorage.getItem(THUMB_KEY));
+    if (Number.isFinite(value) && value >= THUMB_MIN && value <= THUMB_MAX) return value;
+  } catch {
+    // Storage unavailable: use the default size.
+  }
+  return THUMB_DEFAULT;
+}
 
 export function Filmstrip({
   slides,
+  backgroundCues,
   selectedId,
   readOnly,
   onSelect,
@@ -16,6 +35,8 @@ export function Filmstrip({
   resolveMediaKind,
 }: {
   slides: Slide[];
+  /** Per slide: 'cue' starts a new background, 'inherited' carries the current one. */
+  backgroundCues?: Array<'cue' | 'inherited' | null>;
   selectedId: string | null;
   readOnly?: boolean;
   onSelect: (id: string) => void;
@@ -27,10 +48,61 @@ export function Filmstrip({
   resolveMedia: (id: string) => string | undefined;
   resolveMediaKind: (id: string) => MediaKind | undefined;
 }) {
+  // Re-renders when section colors change; right-click a section label to recolor it.
+  const sectionColors = useSectionColors();
   const index = slides.findIndex((slide) => slide.id === selectedId);
+  const [thumbWidth, setThumbWidth] = useState<number>(readThumbWidth);
+  const drag = useRef<{ startY: number; startWidth: number } | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(THUMB_KEY, String(thumbWidth));
+    } catch {
+      // Not saved; the size still applies for this session.
+    }
+  }, [thumbWidth]);
+
+  function startResize(event: ReactPointerEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { startY: event.clientY, startWidth: thumbWidth };
+  }
+
+  function onResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!drag.current) return;
+    // Dragging the top edge up makes the strip (and its thumbnails) taller.
+    const deltaHeight = drag.current.startY - event.clientY;
+    const next = drag.current.startWidth + (deltaHeight * 16) / 9;
+    setThumbWidth(Math.round(Math.max(THUMB_MIN, Math.min(THUMB_MAX, next))));
+  }
+
+  function endResize(event: ReactPointerEvent<HTMLDivElement>) {
+    drag.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  }
 
   return (
-    <div className="filmstrip">
+    <div className="filmstrip" style={{ ['--filmstrip-thumb' as string]: `${thumbWidth}px` }}>
+      <div
+        className="filmstrip-resize"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize slide strip"
+        aria-valuemin={THUMB_MIN}
+        aria-valuemax={THUMB_MAX}
+        aria-valuenow={thumbWidth}
+        tabIndex={0}
+        title="Drag to resize the slide strip. Double-click to reset."
+        onPointerDown={startResize}
+        onPointerMove={onResize}
+        onPointerUp={endResize}
+        onPointerCancel={endResize}
+        onDoubleClick={() => setThumbWidth(THUMB_DEFAULT)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowUp') setThumbWidth((value) => Math.min(THUMB_MAX, value + 16));
+          if (event.key === 'ArrowDown') setThumbWidth((value) => Math.max(THUMB_MIN, value - 16));
+        }}
+      />
       <div className="filmstrip-toolbar">
         <div className="filmstrip-label">
           <strong>Slides</strong>
@@ -56,32 +128,44 @@ export function Filmstrip({
       </div>
 
       <div className="filmstrip-scroll">
-        {slides.map((slide, slideIndex) => (
-          <div
-            className="filmstrip-item"
-            key={slide.id}
-            onDragOver={(event) => {
-              if (event.dataTransfer.types.includes('application/x-anthem-media')) event.preventDefault();
-            }}
-            onDrop={(event) => {
-              event.preventDefault();
-              const mediaId =
-                event.dataTransfer.getData('application/x-anthem-media') ||
-                event.dataTransfer.getData('text/plain');
-              if (mediaId) onDropMedia?.(slide.id, mediaId);
-            }}
-          >
-            <span className="filmstrip-index">{String(slideIndex + 1).padStart(2, '0')}</span>
-            <SlideThumbnail
-              slide={slide}
-              selected={slide.id === selectedId}
-              onClick={() => onSelect(slide.id)}
-              label={slide.label || `Slide ${slideIndex + 1}`}
-              resolveMedia={resolveMedia}
-              resolveMediaKind={resolveMediaKind}
-            />
-          </div>
-        ))}
+        {slides.map((slide, slideIndex) => {
+          const cue = backgroundCues?.[slideIndex] ?? null;
+          return (
+            <div
+              className="filmstrip-item"
+              key={slide.id}
+              onDragOver={(event) => {
+                if (event.dataTransfer.types.includes('application/x-anthem-media')) event.preventDefault();
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                const mediaId =
+                  event.dataTransfer.getData('application/x-anthem-media') ||
+                  event.dataTransfer.getData('text/plain');
+                if (mediaId) onDropMedia?.(slide.id, mediaId);
+              }}
+            >
+              <span className="filmstrip-index">{String(slideIndex + 1).padStart(2, '0')}</span>
+              <div className="filmstrip-thumb">
+                <SlideThumbnail
+                  slide={slide}
+                  selected={slide.id === selectedId}
+                  onClick={() => onSelect(slide.id)}
+                  label={slide.label || `Slide ${slideIndex + 1}`}
+                  labelColor={slide.sectionId && slide.label ? groupColor(slide.label) : undefined}
+                  onLabelContextMenu={slide.sectionId && slide.label ? (event) => sectionColors.openMenu(event, slide.label) : undefined}
+                  resolveMedia={resolveMedia}
+                  resolveMediaKind={resolveMediaKind}
+                />
+                {cue === 'inherited' ? (
+                  <span className="bg-tag inherited" title="Background carried over from an earlier slide">↳ BG</span>
+                ) : cue === 'cue' ? (
+                  <span className="bg-tag" title="Sets the background for this and following slides">BG</span>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
         {!readOnly ? (
           <button type="button" className="filmstrip-add" onClick={onAdd} title="Add a blank slide">
             <Plus size={22} />

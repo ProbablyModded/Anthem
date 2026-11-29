@@ -1,3 +1,6 @@
+import type { Media } from '@anthem/shared';
+import { builtInBackgroundMedia, builtInBackgroundUrl } from '@anthem/shared';
+
 export class ApiError extends Error {
   status: number;
   body: unknown;
@@ -46,12 +49,20 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
 }
 
 export function mediaFileUrl(id: string): string {
-  return `/api/media/${encodeURIComponent(id)}/file`;
+  // Built-in backgrounds are static files shipped with the app, not library media.
+  return builtInBackgroundUrl(id) ?? `/api/media/${encodeURIComponent(id)}/file`;
 }
 
 export function mediaThumbUrl(id: string): string {
-  return `/api/media/${encodeURIComponent(id)}/thumb`;
+  return builtInBackgroundUrl(id, { poster: true }) ?? `/api/media/${encodeURIComponent(id)}/thumb`;
 }
+
+/** Media-library items plus the built-in backgrounds (for resolving slide media). */
+export function withBuiltInBackgrounds(media: Media[]): Media[] {
+  return [...media, ...BUILT_IN_MEDIA];
+}
+
+const BUILT_IN_MEDIA = builtInBackgroundMedia();
 
 export function uploadMedia(
   file: File,

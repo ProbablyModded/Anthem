@@ -14,7 +14,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { MediaKind, PresenterSlide } from '@anthem/shared';
-import { groupColor, slideText } from '@anthem/shared';
+import { DEFAULT_LYRIC_FLOW, groupColor, mergeLyricFlow, slideText, type LyricFlowSettings } from '@anthem/shared';
 import { SlideView } from '@anthem/renderer';
 import { LogoScreen } from './Output';
 
@@ -43,6 +43,13 @@ interface FlowItem {
   type: string;
   section: string;
   slides: Array<{ slide: PresenterSlide['slide']; index: number }>;
+}
+
+function backgroundKey(background: PresenterSlide['slide']['background'] | undefined): string {
+  if (!background) return 'none';
+  if (background.type === 'media') return `media:${background.mediaId}:${background.fit}`;
+  if (background.type === 'gradient') return `gradient:${background.angle}:${background.start}:${background.end}`;
+  return `color:${background.color}`;
 }
 
 function withoutElements(slide: PresenterSlide['slide'] | null) {
@@ -75,6 +82,10 @@ export function FlowWorkspace({
   showPreview,
   onTogglePreview,
   liveTools,
+  screenTransition,
+  screenTransitionDuration = 500,
+  lyricFlow,
+  onScreenTransitionChange,
 }: {
   slides: PresenterSlide[];
   index: number;
@@ -101,6 +112,16 @@ export function FlowWorkspace({
   onTogglePreview: () => void;
   /** Live tools (quick screen, lower third, Next Verse, video…) always in reach. */
   liveTools?: ReactNode;
+  /** Screen controls: 'cut' swaps instantly, 'transition' crossfades. Unset = each slide's own transition. */
+  screenTransition?: 'transition' | 'cut' | 'lyric-flow';
+  lyricFlow?: Partial<LyricFlowSettings>;
+  /** Crossfade length in ms. */
+  screenTransitionDuration?: number;
+  onScreenTransitionChange?: (patch: {
+    screenTransition?: 'transition' | 'cut' | 'lyric-flow';
+    screenTransitionDuration?: number;
+    lyricFlow?: Partial<LyricFlowSettings>;
+  }) => void;
 }) {
   const [layout, setLayout] = useState<FlowLayout>(() => {
     const saved = localStorage.getItem('anthem.presenter.flowLayout');
@@ -141,6 +162,20 @@ export function FlowWorkspace({
     });
     return [...map.values()];
   }, [slides]);
+
+  // Background cues: a slide that sets a new background starts a cue; slides after it
+  // without their own background carry it forward (resolved upstream by resolveSlideBackgrounds).
+  const backgroundCues = useMemo(
+    () =>
+      slides.map((entry, slideIndex) => {
+        if (entry.slide.inheritBackground) return 'inherited' as const;
+        const previous = slides[slideIndex - 1];
+        return !previous || backgroundKey(previous.slide.background) !== backgroundKey(entry.slide.background)
+          ? ('cue' as const)
+          : null;
+      }),
+    [slides],
+  );
 
   const current = slides[index] ?? null;
   const next = slides[index + 1] ?? null;
@@ -223,16 +258,11 @@ export function FlowWorkspace({
             );
           })}
         </nav>
-        <div className="cue-side-note">
-          Select an item to browse. Clicking a slide takes it to the audience output. Settings holds screen routing and
-          booth tools.
-        </div>
       </aside>
 
       <main className="cue-workspace">
         <div className="cue-workspace-head">
-          <div>
-            <div className="cue-eyebrow">Presentation workspace</div>
+          <div className="cue-workspace-title">
             <h1>{layout === 'flow' ? 'Full service flow' : activeGroup?.title || 'Service'}</h1>
             <p>
               {layout === 'flow'
@@ -360,6 +390,15 @@ export function FlowWorkspace({
                             style={group.type === 'song' && entry.slide.label ? { boxShadow: `inset 4px 0 0 ${groupColor(entry.slide.label.replace(/\s*\(cont\.\)\s*$/i, ''))}` } : undefined}
                           >
                             <span>{entry.slide.label || `Slide ${entry.index + 1}`}</span>
+                            {backgroundCues[entry.index] === 'inherited' ? (
+                              <span className="cue-bg-tag inherited" title="Background carried over from an earlier slide">
+                                ↳ BG
+                              </span>
+                            ) : backgroundCues[entry.index] === 'cue' ? (
+                              <span className="cue-bg-tag" title="Sets the background for this and following slides">
+                                BG
+                              </span>
+                            ) : null}
                             <span>{active ? (onAir ? '● LIVE' : '● SELECTED') : entry.index + 1}</span>
                           </span>
                         </button>
@@ -378,7 +417,12 @@ export function FlowWorkspace({
                           data-flow-active={active ? 'true' : 'false'}
                           onClick={() => onSelect(entry.index)}
                         >
-                          <span className="cue-lyric-label">{entry.slide.label || `Slide ${entry.index + 1}`}</span>
+                          <span
+                            className={group.type === 'song' && entry.slide.label ? 'cue-lyric-label has-color' : 'cue-lyric-label'}
+                            style={group.type === 'song' && entry.slide.label ? { ['--section-color' as string]: groupColor(entry.slide.label) } : undefined}
+                          >
+                            {entry.slide.label || `Slide ${entry.index + 1}`}
+                          </span>
                           <span className="cue-lyric-text">{slideText(entry.slide) || '—'}</span>
                           <span className="cue-lyric-flag">{active ? (onAir ? '● LIVE' : '● SELECTED') : ''}</span>
                         </button>
@@ -472,6 +516,60 @@ export function FlowWorkspace({
               <span>{logoScreen ? 'Hide logo' : 'Logo screen'}</span>
             </button>
           </div>
+          {onScreenTransitionChange ? (
+            <div className="cue-transition-control">
+              <div className="cue-switch-row">
+                <span>Slide change</span>
+                <div className="cue-segmented" role="group" aria-label="Slide change">
+                  <button
+                    type="button"
+                    aria-pressed={screenTransition === 'transition'}
+                    onClick={() => onScreenTransitionChange({ screenTransition: 'transition' })}
+                    title="Crossfade between slides"
+                  >
+                    Transition
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={screenTransition === 'cut'}
+                    onClick={() => onScreenTransitionChange({ screenTransition: 'cut' })}
+                    title="Swap slides instantly"
+                  >
+                    Cut
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={screenTransition === 'lyric-flow'}
+                    onClick={() => onScreenTransitionChange({ screenTransition: 'lyric-flow' })}
+                    title="Lyrics: current lines on top, the next lines waiting below; advancing flows them up. Other slides crossfade."
+                  >
+                    Lyric Flow
+                  </button>
+                </div>
+              </div>
+              {screenTransition === 'lyric-flow' ? (
+                <LyricFlowControls value={lyricFlow} onChange={(patch) => onScreenTransitionChange({ lyricFlow: { ...lyricFlow, ...patch } })} />
+              ) : null}
+              {screenTransition === 'transition' ? (
+                <label className="cue-transition-duration">
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={3}
+                    step={0.1}
+                    value={Math.round(screenTransitionDuration / 100) / 10}
+                    onChange={(event) =>
+                      onScreenTransitionChange({ screenTransitionDuration: Math.round(Number(event.target.value) * 1000) })
+                    }
+                    aria-label="Transition duration in seconds"
+                  />
+                  <output>{(screenTransitionDuration / 1000).toFixed(1)} s</output>
+                </label>
+              ) : !screenTransition ? (
+                <p className="cue-transition-hint">Using each slide's own transition. Pick one to override.</p>
+              ) : null}
+            </div>
+          ) : null}
           <button type="button" className="cue-logo-customize" onClick={onCustomizeLogo}>
             <Settings2 size={12} /> Customize logo screen
           </button>
@@ -499,5 +597,90 @@ export function FlowWorkspace({
         </aside>
       ) : null}
     </div>
+  );
+}
+
+/** Lyric Flow settings for the whole show (Screen controls). */
+function LyricFlowControls({
+  value,
+  onChange,
+}: {
+  value?: Partial<LyricFlowSettings>;
+  onChange: (patch: Partial<LyricFlowSettings>) => void;
+}) {
+  const settings = mergeLyricFlow(value);
+  const percent = Math.round((settings.upcomingSize / settings.currentSize) * 100);
+  return (
+    <details className="lyric-flow-controls">
+      <summary>Lyric Flow settings</summary>
+      <div className="lyric-flow-grid">
+        <label>
+          Current size
+          <input type="number" min={24} max={200} value={settings.currentSize} onChange={(event) => onChange({ currentSize: Number(event.target.value) })} />
+        </label>
+        <label>
+          Upcoming size ({percent}%)
+          <input type="number" min={12} max={settings.currentSize} value={settings.upcomingSize} onChange={(event) => onChange({ upcomingSize: Number(event.target.value) })} />
+        </label>
+        <label>
+          Current color
+          <span className="lyric-flow-color">
+            <input type="color" value={settings.currentColor || '#ffffff'} onChange={(event) => onChange({ currentColor: event.target.value })} />
+            {settings.currentColor ? <button type="button" onClick={() => onChange({ currentColor: '' })} title="Use the slide's text color">Slide</button> : <small>Slide's</small>}
+          </span>
+        </label>
+        <label>
+          Upcoming color
+          <span className="lyric-flow-color">
+            <input type="color" value={settings.upcomingColor || '#ffffff'} onChange={(event) => onChange({ upcomingColor: event.target.value })} />
+            {settings.upcomingColor ? <button type="button" onClick={() => onChange({ upcomingColor: '' })} title="Use the slide's text color">Slide</button> : <small>Slide's</small>}
+          </span>
+        </label>
+        <label>
+          Current opacity ({Math.round(settings.currentOpacity * 100)}%)
+          <input type="range" min={0.1} max={1} step={0.05} value={settings.currentOpacity} onChange={(event) => onChange({ currentOpacity: Number(event.target.value) })} />
+        </label>
+        <label>
+          Upcoming opacity ({Math.round(settings.upcomingOpacity * 100)}%)
+          <input type="range" min={0} max={1} step={0.05} value={settings.upcomingOpacity} onChange={(event) => onChange({ upcomingOpacity: Number(event.target.value) })} />
+        </label>
+        <label>
+          Spacing ({settings.gap}px)
+          <input type="range" min={0} max={200} step={4} value={settings.gap} onChange={(event) => onChange({ gap: Number(event.target.value) })} />
+        </label>
+        <label>
+          Duration ({(settings.duration / 1000).toFixed(2)} s)
+          <input type="range" min={0} max={2000} step={50} value={settings.duration} onChange={(event) => onChange({ duration: Number(event.target.value) })} />
+        </label>
+        <label>
+          Easing
+          <select value={settings.easing} onChange={(event) => onChange({ easing: event.target.value as LyricFlowSettings['easing'] })}>
+            <option value="ease-in-out">Ease in and out</option>
+            <option value="ease-out">Ease out</option>
+            <option value="ease-in">Ease in</option>
+            <option value="linear">Linear</option>
+          </select>
+        </label>
+        <label>
+          Horizontal
+          <select value={settings.horizontalAlign} onChange={(event) => onChange({ horizontalAlign: event.target.value as LyricFlowSettings['horizontalAlign'] })}>
+            <option value="left">Left</option>
+            <option value="center">Center</option>
+            <option value="right">Right</option>
+          </select>
+        </label>
+        <label>
+          Vertical
+          <select value={settings.verticalAlign} onChange={(event) => onChange({ verticalAlign: event.target.value as LyricFlowSettings['verticalAlign'] })}>
+            <option value="top">Top</option>
+            <option value="middle">Middle</option>
+            <option value="bottom">Bottom</option>
+          </select>
+        </label>
+        <button type="button" className="lyric-flow-reset" onClick={() => onChange({ ...DEFAULT_LYRIC_FLOW })}>
+          Defaults
+        </button>
+      </div>
+    </details>
   );
 }

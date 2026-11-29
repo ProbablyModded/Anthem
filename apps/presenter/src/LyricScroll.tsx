@@ -7,7 +7,7 @@ export interface LyricBlock {
 }
 
 /**
- * Proclaim-style lyric scrolling: the current lyric sits near the top, large
+ * Scrolling lyrics: the current lyric sits near the top, large
  * and bright; the next lyrics wait below, smaller and dimmer. Advancing glides
  * everything up so the next lyric magnifies and brightens into place.
  *

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Circle } from 'lucide-react';
 import type { PresentationState } from '@anthem/shared';
-import { resolveTemplateVariables, slideText } from '@anthem/shared';
+import { mergeLyricFlow, resolveTemplateVariables, slideText } from '@anthem/shared';
+import { LyricFlowView } from '@anthem/renderer';
 import { LyricScroll } from './LyricScroll';
 
 export function StageView() {
@@ -94,17 +95,30 @@ export function StageDisplay({ state, now }: { state: PresentationState; now: Da
       ) : null}
 
       {state.layout?.lyricScrollStage && !state.quickSlide ? (
-        // Proclaim-style scrolling: the current lyric on top, upcoming lyrics (even the next song) below.
+        // Scrolling lyrics: the current lyric on top, upcoming lyrics (even the next song) below.
         <main className="stage-grid single stage-scroll">
-          <LyricScroll
-            className="stage"
-            blocks={state.slides.map((entry, position) => ({
-              key: String(position),
-              text: resolveTemplateVariables(slideText(entry.slide), variables) || (entry.itemId !== state.slides[position - 1]?.itemId ? entry.itemTitle : ''),
-            }))}
-            current={state.index}
-            scale={0.9}
-          />
+          {state.layout?.screenTransition === 'lyric-flow' || state.slides[state.index]?.slide.lyricFlow ? (
+            // Lyric Flow on the audience screen: the stage moves the same way, in the same timing.
+            <LyricFlowView
+              blocks={state.slides.map((entry, position) => ({
+                key: String(position),
+                text: resolveTemplateVariables(slideText(entry.slide), variables) || (entry.itemId !== state.slides[position - 1]?.itemId ? entry.itemTitle : ''),
+              }))}
+              current={state.index}
+              settings={mergeLyricFlow(state.layout?.lyricFlow, state.slides[state.index]?.slide.lyricFlow, { currentColor: '', upcomingColor: '' })}
+              color="#ffffff"
+            />
+          ) : (
+            <LyricScroll
+              className="stage"
+              blocks={state.slides.map((entry, position) => ({
+                key: String(position),
+                text: resolveTemplateVariables(slideText(entry.slide), variables) || (entry.itemId !== state.slides[position - 1]?.itemId ? entry.itemTitle : ''),
+              }))}
+              current={state.index}
+              scale={0.9}
+            />
+          )}
         </main>
       ) : (
       <main

@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
-import type { ThemeOverrides } from '@anthem/shared';
-import { setThemeOverrides } from '@anthem/shared';
+import type { DefaultContentTemplates, ThemeOverrides } from '@anthem/shared';
+import { sanitizeDefaultContentTemplates, sanitizeSectionColors, setThemeOverrides } from '@anthem/shared';
 import { db, settings } from '../db.js';
 import { requireAuth, requireRole } from '../auth.js';
 
@@ -28,17 +28,82 @@ function sanitizeThemes(value: unknown): ThemeOverrides {
   return output;
 }
 
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** Start time new services get (HH:MM, 24h). Existing services are never changed. */
+export function defaultServiceTime(): string {
+  const value = settings.get('defaultServiceTime', '10:30');
+  return TIME_PATTERN.test(value) ? value : '10:30';
+}
+
+/**
+ * Whether changes need a team sign-off before publishing. Off by default: before this setting
+ * existed, sign-off was advisory and never blocked publishing.
+ */
+export function requireSignoff(): boolean {
+  return settings.get('requireSignoff', 'false') === 'true';
+}
+
+/** The default content template for each item type (song, scripture…), by style id. */
+export function defaultContentTemplates(): DefaultContentTemplates {
+  try {
+    return sanitizeDefaultContentTemplates(JSON.parse(settings.get('defaultContentTemplates', '{}')));
+  } catch {
+    return {};
+  }
+}
+
+/** The organization's colors for song section kinds (verse, chorus…); unset kinds use the pastel defaults. */
+export function sectionColors(): Record<string, string> {
+  try {
+    return sanitizeSectionColors(JSON.parse(settings.get('sectionColors', '{}')));
+  } catch {
+    return {};
+  }
+}
+
+function publicSettings() {
+  return {
+    churchName: settings.get('churchName', 'Anthem Church'),
+    themes: readThemes(),
+    defaultServiceTime: defaultServiceTime(),
+    requireSignoff: requireSignoff(),
+    defaultContentTemplates: defaultContentTemplates(),
+    sectionColors: sectionColors(),
+  };
+}
+
 export const settingsRoutes: FastifyPluginAsync = async (app) => {
   app.get('/api/settings', { preHandler: requireAuth }, async () => {
-    return { settings: { churchName: settings.get('churchName', 'Anthem Church'), themes: readThemes() } };
+    return { settings: publicSettings() };
   });
 
   app.put('/api/settings', { preHandler: requireRole('admin') }, async (request, reply) => {
-    const body = (request.body ?? {}) as { churchName?: unknown; themes?: unknown };
+    const body = (request.body ?? {}) as {
+      churchName?: unknown;
+      themes?: unknown;
+      defaultServiceTime?: unknown;
+      requireSignoff?: unknown;
+      defaultContentTemplates?: unknown;
+    };
     const hasChurchName = typeof body.churchName === 'string' && body.churchName.trim().length > 0;
     const hasThemes = body.themes !== undefined;
-    if (!hasChurchName && !hasThemes) {
-      return reply.code(400).send({ error: 'Send a church name or theme settings.' });
+    const hasTime = body.defaultServiceTime !== undefined;
+    const hasSignoff = body.requireSignoff !== undefined;
+    const hasDefaults = body.defaultContentTemplates !== undefined;
+    if (!hasChurchName && !hasThemes && !hasTime && !hasSignoff && !hasDefaults) {
+      return reply.code(400).send({ error: 'Send a setting to change.' });
+    }
+    if (hasTime && (typeof body.defaultServiceTime !== 'string' || !TIME_PATTERN.test(body.defaultServiceTime))) {
+      return reply.code(400).send({ error: 'Default service time must be HH:MM (24-hour).' });
+    }
+    if (hasSignoff && typeof body.requireSignoff !== 'boolean') {
+      return reply.code(400).send({ error: 'requireSignoff must be true or false.' });
+    }
+    if (hasTime) settings.set('defaultServiceTime', body.defaultServiceTime as string);
+    if (hasSignoff) settings.set('requireSignoff', body.requireSignoff ? 'true' : 'false');
+    if (hasDefaults) {
+      settings.set('defaultContentTemplates', JSON.stringify(sanitizeDefaultContentTemplates(body.defaultContentTemplates)));
     }
     const churchName = hasChurchName
       ? (body.churchName as string).trim().slice(0, 200)
@@ -50,7 +115,15 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       settings.set('themes', JSON.stringify(themes));
       setThemeOverrides(themes);
     }
-    return { settings: { churchName, themes } };
+    return { settings: { ...publicSettings(), churchName, themes } };
+  });
+
+  // Editors can recolor section labels (right-click a label in the editor), not only admins.
+  app.put('/api/settings/section-colors', { preHandler: requireRole('admin', 'editor') }, async (request) => {
+    const body = (request.body ?? {}) as { colors?: unknown };
+    const colors = sanitizeSectionColors(body.colors);
+    settings.set('sectionColors', JSON.stringify(colors));
+    return { sectionColors: colors };
   });
 
   app.get('/api/public', async () => {

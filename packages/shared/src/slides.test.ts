@@ -126,3 +126,161 @@ describe('sanitizeSlides', () => {
     assert.deepEqual(sanitizeSlides({ nope: true }), []);
   });
 });
+
+describe('content templates', () => {
+  it('captures a slide style and applies it to other slides without changing their words', async () => {
+    const { captureSlideStyle, applySlideStyle, sanitizeSlideStyle, mainTextElement } = await import('./themes.js');
+    const [source, ...others] = createSlidesFromSong(song);
+    const main = mainTextElement(source!)!;
+    const styled = { ...source!, elements: source!.elements.map((element) => (element.id === main.id ? { ...main, fontSize: 64, color: '#ffcc00', x: 200, y: 600, align: 'left' as const } : element)) };
+    const captured = captureSlideStyle(styled, { name: 'Lower lyrics', itemType: 'song' });
+    assert.ok(captured);
+    const style = sanitizeSlideStyle(captured, 'style-test');
+    assert.equal(style.kind, 'template');
+    assert.equal(style.itemType, 'song');
+    assert.equal(style.background, null);
+    for (const slide of others) {
+      const next = applySlideStyle(slide, style);
+      assert.equal(slideText(next), slideText(slide));
+      assert.equal(next.elements.length, slide.elements.length);
+      const nextMain = mainTextElement(next)!;
+      assert.equal(nextMain.fontSize, 64);
+      assert.equal(nextMain.color, '#ffcc00');
+      assert.equal(nextMain.x, 200);
+      assert.equal(nextMain.align, 'left');
+      assert.deepEqual(next.background, slide.background);
+    }
+  });
+
+  it('keeps the background only when asked', async () => {
+    const { captureSlideStyle } = await import('./themes.js');
+    const [slide] = createSlidesFromSong(song);
+    assert.equal(captureSlideStyle(slide!, { name: 'With bg', includeBackground: true })?.kind, 'theme');
+    assert.equal(captureSlideStyle({ ...slide!, elements: [] }, { name: 'Empty' }), null);
+  });
+});
+
+describe('built-in backgrounds', () => {
+  it('ships every file in the manifest', async () => {
+    const { existsSync, statSync } = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    const { BUILT_IN_BACKGROUNDS, builtInBackgroundUrl, isBuiltInBackgroundId } = await import('./backgrounds.js');
+    const root = fileURLToPath(new URL('../../../apps/web/public/backgrounds/', import.meta.url));
+    assert.equal(new Set(BUILT_IN_BACKGROUNDS.map((background) => background.id)).size, BUILT_IN_BACKGROUNDS.length);
+    for (const background of BUILT_IN_BACKGROUNDS) {
+      assert.ok(isBuiltInBackgroundId(background.id));
+      assert.ok(existsSync(root + background.file), background.file);
+      assert.equal(statSync(root + background.file).size, background.size, background.file);
+      assert.ok(existsSync(root + background.poster), background.poster);
+      if (background.tvFile) assert.ok(existsSync(root + background.tvFile), background.tvFile);
+      assert.equal(builtInBackgroundUrl(background.id), `/backgrounds/${background.file}`);
+    }
+    assert.equal(builtInBackgroundUrl('not-built-in'), undefined);
+  });
+});
+
+describe('section labels', () => {
+  it('pins the label to a corner without touching other text', async () => {
+    const { positionSectionLabel, isSectionLabelElement } = await import('./sectionLabels.js');
+    const [slide] = createSlidesFromSong(song);
+    const pinned = { ...slide!, labelPosition: 'bottom-right' as const };
+    const placed = positionSectionLabel(pinned);
+    const label = placed.find((element) => isSectionLabelElement(pinned, element))!;
+    assert.equal(label.type, 'text');
+    assert.ok(label.x + label.width <= 1920 - 100 && label.x > 400);
+    assert.ok(label.y > 800);
+    assert.equal((label as { align: string }).align, 'right');
+    const others = placed.filter((element) => !isSectionLabelElement(pinned, element));
+    assert.deepEqual(others, slide!.elements.filter((element) => !isSectionLabelElement(slide!, element)));
+    assert.equal(positionSectionLabel(slide!), slide!.elements);
+    assert.equal(sanitizeSlides([pinned])[0]!.labelPosition, 'bottom-right');
+    assert.equal(sanitizeSlides([{ ...pinned, labelPosition: 'middle' }])[0]!.labelPosition, undefined);
+  });
+
+  it('colors sections by kind, with church overrides', async () => {
+    const { sectionKindFor, sectionColor, setSectionColors, defaultSectionColor } = await import('./sectionLabels.js');
+    assert.equal(sectionKindFor('Pre-Chorus 2').id, 'pre-chorus');
+    assert.equal(sectionKindFor('Chorus (cont.)').id, 'chorus');
+    assert.equal(sectionKindFor('Verse 3').id, 'verse');
+    assert.equal(sectionKindFor('Interlude').id, 'instrumental');
+    assert.equal(sectionKindFor('Something else').id, 'other');
+    assert.equal(sectionColor('Verse 1'), defaultSectionColor('verse'));
+    setSectionColors({ verse: '#123456', bogus: '#ffffff', chorus: 'red' });
+    assert.equal(sectionColor('Verse 2'), '#123456');
+    assert.equal(sectionColor('Chorus'), defaultSectionColor('chorus'));
+    setSectionColors({});
+  });
+});
+
+describe('built-in theme edits', () => {
+  it('applies saved edits, hides deleted ones and restores', async () => {
+    const { builtInStyles, setBuiltInStyleState, findSlideStyle, defaultBuiltInStyles } = await import('./themes.js');
+    const midnight = defaultBuiltInStyles().find((style) => style.id === 'midnight')!;
+    setBuiltInStyleState({
+      overrides: { midnight: { ...midnight, background: { type: 'media', mediaId: 'builtin-colorful-silk', fit: 'cover', overlayColor: '#000000', overlayOpacity: 0.2 } as never, labelPosition: 'top-right' } },
+      deleted: ['forest', 'not-a-theme'],
+    });
+    const list = builtInStyles();
+    assert.ok(!list.some((style) => style.id === 'forest'));
+    const edited = findSlideStyle('midnight')!;
+    assert.equal(edited.customized, true);
+    assert.equal(edited.background?.type, 'media');
+    assert.equal(edited.labelPosition, 'top-right');
+    setBuiltInStyleState({ overrides: {}, deleted: [] });
+    assert.equal(builtInStyles().length, defaultBuiltInStyles().length);
+    assert.equal(findSlideStyle('midnight')!.customized, undefined);
+  });
+});
+
+describe('Lyric Flow layout', () => {
+  it('stacks current and upcoming without overlap and moves blocks through slots', async () => {
+    const { lyricFlowLayout, DEFAULT_LYRIC_FLOW, sanitizeLyricFlow, mergeLyricFlow } = await import('./lyricFlow.js');
+    const heights = [180, 360, 90, 270, 180];
+    const settings = DEFAULT_LYRIC_FLOW;
+    const scale = settings.upcomingSize / settings.currentSize;
+    for (let current = 0; current < heights.length; current += 1) {
+      const layout = lyricFlowLayout(heights, current, settings);
+      const now = layout.get(current)!;
+      assert.equal(now.slot, 0);
+      assert.equal(now.scale, 1);
+      assert.equal(now.opacity, 1);
+      const next = layout.get(current + 1);
+      if (next) {
+        assert.equal(next.slot, 1);
+        assert.ok(Math.abs(next.scale - 0.75) < 0.001);
+        assert.equal(next.opacity, 0.45);
+        // No overlap: the preview starts below the current block plus the gap.
+        assert.ok(next.y >= now.y + heights[current]! + settings.gap - 0.001);
+        const following = layout.get(current + 2);
+        if (following) assert.ok(following.y >= next.y + heights[current + 1]! * scale && following.opacity === 0);
+      }
+      const previous = layout.get(current - 1);
+      if (previous) assert.ok(previous.slot === -1 && previous.opacity === 0 && previous.y + heights[current - 1]! < now.y);
+      // The visible pair is centered in the lyric area.
+      const bottom = next ? next.y + heights[current + 1]! * scale : now.y + heights[current]!;
+      assert.ok(Math.abs((now.y - 90) - (990 - bottom)) < 1);
+    }
+    // Advancing: the upcoming block becomes the current one (same key, new slot) and grows.
+    const before = lyricFlowLayout(heights, 1, settings).get(2)!;
+    const after = lyricFlowLayout(heights, 2, settings).get(2)!;
+    assert.ok(before.slot === 1 && after.slot === 0 && after.y < before.y && after.scale > before.scale);
+    // Going back mirrors it: the current block returns to the preview slot.
+    assert.equal(lyricFlowLayout(heights, 1, settings).get(2)!.slot, 1);
+    // Settings are clamped and merged.
+    assert.equal(sanitizeLyricFlow({ upcomingSize: 999, currentSize: 60 }).upcomingSize, 60);
+    assert.equal(sanitizeLyricFlow({ easing: 'bounce' }).easing, 'ease-in-out');
+    assert.equal(mergeLyricFlow({ duration: 800 }, { upcomingOpacity: 0.3 }).duration, 800);
+    assert.equal(mergeLyricFlow({ duration: 800 }, { upcomingOpacity: 0.3 }).upcomingOpacity, 0.3);
+  });
+
+  it('travels with themes onto slides and survives saving', async () => {
+    const { applySlideStyle, sanitizeSlideStyle } = await import('./themes.js');
+    const style = sanitizeSlideStyle({ name: 'Flow', kind: 'theme', lyricFlow: { enabled: true, upcomingOpacity: 0.3 } }, 'flow');
+    const [slide] = createSlidesFromSong(song);
+    const flowed = applySlideStyle(slide!, style);
+    assert.equal(flowed.lyricFlow?.upcomingOpacity, 0.3);
+    assert.equal(sanitizeSlides([flowed])[0]!.lyricFlow?.upcomingOpacity, 0.3);
+    const off = applySlideStyle(flowed, sanitizeSlideStyle({ name: 'Plain', kind: 'theme' }, 'plain'));
+    assert.equal(off.lyricFlow, undefined);
+  });
+});

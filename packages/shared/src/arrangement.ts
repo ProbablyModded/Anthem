@@ -1,5 +1,6 @@
 import { createSlide } from './defaults.js';
 import type { Slide, Song, SongSection } from './types.js';
+import { sectionColor } from './sectionLabels.js';
 
 /**
  * ProPresenter-style song structure: slides belong to labeled groups
@@ -17,25 +18,12 @@ export interface SongGroup {
   label: string;
 }
 
-const GROUP_COLORS: Array<[RegExp, string]> = [
-  [/^pre[\s-]?chorus/i, '#f59e0b'],
-  [/^chorus|^refrain/i, '#ef4444'],
-  [/^verse/i, '#3b82f6'],
-  [/^bridge/i, '#a855f7'],
-  [/^tag|^vamp/i, '#10b981'],
-  [/^intro|^outro|^ending|^interlude|^instrumental/i, '#64748b'],
-  [/^blank/i, '#111827'],
-  [/^background/i, '#0ea5e9'],
-];
-
-/** A consistent color for a group label (Verse = blue, Chorus = red…). */
+/**
+ * A consistent color for a group label (Verse, Chorus…): the section kind's pastel color,
+ * or the organization's own choice from Settings (see sectionLabels.ts).
+ */
 export function groupColor(label: string): string {
-  const clean = label.trim();
-  for (const [pattern, color] of GROUP_COLORS) if (pattern.test(clean)) return color;
-  // Anything else gets a stable color from its name.
-  let hash = 0;
-  for (const char of clean.toLowerCase()) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return ['#ec4899', '#14b8a6', '#eab308', '#6366f1', '#f97316'][hash % 5]!;
+  return sectionColor(label);
 }
 
 /** Short chip text: "Verse 1" → "V1", "Chorus" → "C", "Pre-Chorus" → "PC". */

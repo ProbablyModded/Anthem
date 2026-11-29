@@ -18,6 +18,7 @@ import {
   informationFrame,
   signageId,
   starterLayout,
+  findBuiltInBackground,
 } from '@anthem/shared';
 import { api, formatDuration, mediaFileUrl, mediaThumbUrl } from '../api';
 import { PageHeader } from '../components/Shell';
@@ -142,8 +143,8 @@ export function SignageStudio() {
 
   const mediaById = useMemo(() => new Map(media.map((item) => [item.id, item])), [media]);
   const readyMedia = useMemo(() => media.filter((item) => item.status === 'ready' && (item.kind === 'image' || item.kind === 'video')), [media]);
-  const resolveMedia = (mediaId: string) => (mediaById.has(mediaId) ? mediaFileUrl(mediaId) : undefined);
-  const mediaKind = (mediaId: string) => mediaById.get(mediaId)?.kind;
+  const resolveMedia = (mediaId: string) => (mediaById.has(mediaId) || findBuiltInBackground(mediaId) ? mediaFileUrl(mediaId) : undefined);
+  const mediaKind = (mediaId: string) => mediaById.get(mediaId)?.kind ?? findBuiltInBackground(mediaId)?.kind;
 
   // ---------- Live data preview for weather/calendar elements ----------
   const previewLayout: LayoutDraft | null =

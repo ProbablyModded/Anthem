@@ -1,5 +1,6 @@
 import { createImageElement, createShapeElement, createSlide, createTextElement } from './defaults.js';
 import type { BlendMode, ElementAnimation, Slide, SlideElement } from './types.js';
+import { sanitizeLyricFlow } from './lyricFlow.js';
 
 function number(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
@@ -179,6 +180,10 @@ export function sanitizeSlide(input: unknown, index = 0): Slide {
     slide.transitionDuration = Math.round(Math.min(5000, Math.max(0, raw.transitionDuration)));
   }
   if (typeof raw.sectionId === 'string' && raw.sectionId) slide.sectionId = raw.sectionId.slice(0, 64);
+  if (raw.labelPosition === 'top-left' || raw.labelPosition === 'top-right' || raw.labelPosition === 'bottom-left' || raw.labelPosition === 'bottom-right') {
+    slide.labelPosition = raw.labelPosition;
+  }
+  if (raw.lyricFlow && typeof raw.lyricFlow === 'object') slide.lyricFlow = sanitizeLyricFlow(raw.lyricFlow);
 
   return slide;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Film, FileText, Loader2, Music2, Search, Sparkles, Video } from 'lucide-react';
 import type { BiblePassage, BibleTranslation, Media, Service, ServiceItem, Song } from '@anthem/shared';
-import { getThemes } from '@anthem/shared';
+import { getBuiltInStyleState, getThemes } from '@anthem/shared';
 import { api, mediaThumbUrl } from '../api';
 import { Field, Modal, Spinner, useToast } from '../components/ui';
 
@@ -184,7 +184,7 @@ export function AddItemDialog({
     <div className="field">
       <span className="field-label">Theme</span>
       <div className="theme-row">
-        {getThemes().map((theme) => (
+        {getThemes().filter((theme) => !getBuiltInStyleState().deleted.includes(theme.id)).map((theme) => (
           <button
             type="button"
             key={theme.id}

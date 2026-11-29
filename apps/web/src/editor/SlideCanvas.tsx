@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type * as React from 'react';
 import type { MediaKind, Slide, SlideElement, TemplateVariables } from '@anthem/shared';
-import { SLIDE_HEIGHT, SLIDE_WIDTH } from '@anthem/shared';
-import { SlideView } from '@anthem/renderer';
+import { SLIDE_HEIGHT, SLIDE_WIDTH, positionSectionLabel } from '@anthem/shared';
+import { MediaPlaybackProvider, SlideView } from '@anthem/renderer';
 
 type Handle = 'move' | 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
@@ -44,6 +44,9 @@ export function SlideCanvas({
   resolveMediaKind,
   mediaTrim,
   readOnly,
+  zoom = null,
+  playMotion = false,
+  onScaleChange,
 }: {
   slide: Slide;
   selectedIds: string[];
@@ -58,6 +61,12 @@ export function SlideCanvas({
   resolveMediaKind: (id: string) => MediaKind | undefined;
   mediaTrim?: Record<string, { start: number; end: number }>;
   readOnly?: boolean;
+  /** Canvas zoom as a fraction of the real slide size (1 = 1920px wide); null fits the stage. */
+  zoom?: number | null;
+  /** Play video backgrounds and element animations instead of showing a still frame (muted). */
+  playMotion?: boolean;
+  /** Reports the current on-screen scale (frame width / 1920), e.g. for a zoom % readout. */
+  onScaleChange?: (scale: number) => void;
 }) {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
@@ -84,6 +93,10 @@ export function SlideCanvas({
   }, []);
 
   const scale = width > 0 ? width / SLIDE_WIDTH : 1;
+  useEffect(() => {
+    if (width > 0) onScaleChange?.(scale);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scale, width]);
   const snapValue = (value: number) => (snapToGrid ? Math.round(value / 10) * 10 : Math.round(value));
 
   const startInteraction = (event: React.PointerEvent, element: SlideElement, mode: Handle) => {
@@ -222,16 +235,26 @@ export function SlideCanvas({
   };
 
   return (
-    <div className="canvas-frame" ref={frameRef}>
-      <SlideView
-        slide={slide}
-        resolveMedia={resolveMedia}
-        resolveMediaKind={resolveMediaKind}
-        mediaTrim={mediaTrim}
-        preview
-        showWarnings
-        variables={variables}
-      />
+    <div
+      className={zoom ? 'canvas-frame zoomed' : 'canvas-frame'}
+      ref={frameRef}
+      style={zoom ? { width: Math.round(SLIDE_WIDTH * zoom) } : undefined}
+    >
+      {/* Muted: the editor never plays sound, even for audio backgrounds. */}
+      <MediaPlaybackProvider value={{ audio: false, loop: true, paused: false }}>
+        <SlideView
+          // Remount when motion is toggled so videos and entrance animations start from the top.
+          key={playMotion ? 'motion' : 'still'}
+          slide={slide}
+          resolveMedia={resolveMedia}
+          resolveMediaKind={resolveMediaKind}
+          mediaTrim={mediaTrim}
+          preview={!playMotion}
+          animate={playMotion}
+          showWarnings
+          variables={variables}
+        />
+      </MediaPlaybackProvider>
       <div
         className="canvas-overlay"
         onPointerDown={(event) => {
@@ -254,7 +277,7 @@ export function SlideCanvas({
         <div className="safe-guide vertical right" />
         <div className="safe-guide horizontal top" />
         <div className="safe-guide horizontal bottom" />
-        {slide.elements.map((element) => {
+        {positionSectionLabel(slide).map((element) => {
           const selected = selectedIds.includes(element.id);
           return (
             <div

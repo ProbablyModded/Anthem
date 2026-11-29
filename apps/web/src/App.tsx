@@ -2,6 +2,7 @@ import type * as React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, RequireAuth, useAuth } from './auth';
 import { ToastProvider } from './components/ui';
+import { SectionColorsProvider } from './sectionColors';
 import { FontFaces } from './fonts';
 import { Shell } from './components/Shell';
 import { Login } from './pages/Login';
@@ -31,6 +32,7 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         <ToastProvider>
+          <SectionColorsProvider>
           <FontFaces />
           <Routes>
             <Route path="/login" element={<Login />} />
@@ -113,6 +115,7 @@ export default function App() {
             />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </SectionColorsProvider>
         </ToastProvider>
       </AuthProvider>
     </BrowserRouter>

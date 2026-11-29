@@ -7,3 +7,6 @@ export * from './transpose.js';
 export * from './signage.js';
 export * from './arrangement.js';
 export * from './themes.js';
+export * from './backgrounds.js';
+export * from './sectionLabels.js';
+export * from './lyricFlow.js';

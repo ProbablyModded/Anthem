@@ -3,16 +3,20 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 
+# ffmpeg makes the Android TV (H.264) copies of the built-in motion backgrounds during the web build.
+RUN apt-get update   && apt-get install -y --no-install-recommends ffmpeg   && rm -rf /var/lib/apt/lists/*
+
 COPY package.json package-lock.json* ./
 COPY packages ./packages
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 RUN npm ci --no-audit --no-fund
 
 COPY tsconfig.base.json ./
+COPY scripts ./scripts
 COPY apps/server ./apps/server
 COPY apps/web ./apps/web
 
-RUN npm --prefix apps/web run build
+RUN ANTHEM_REQUIRE_TV_BACKGROUNDS=1 npm --prefix apps/web run build
 
 FROM node:24-bookworm-slim AS runtime
 WORKDIR /app

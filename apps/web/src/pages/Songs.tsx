@@ -19,6 +19,7 @@ import { ArrangementEditor } from '../editor/ArrangementEditor';
 import { PageHeader } from '../components/Shell';
 import { EmptyState, Field, Spinner, useToast } from '../components/ui';
 import { useAuth } from '../auth';
+import { useSectionColors } from '../sectionColors';
 
 const newSection = (label = 'Verse 1'): SongSection => ({
   id: newId(),
@@ -48,6 +49,7 @@ function sectionKind(label: string): number {
 export function Songs() {
   const { user } = useAuth();
   const { notify } = useToast();
+  const sectionColors = useSectionColors();
   const [songs, setSongs] = useState<Song[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -671,7 +673,13 @@ export function Songs() {
                       >
                         <GripVertical size={15} />
                       </span>
-                      <span className="song-section-chip">{groupShortLabel(section.label || '?')}</span>
+                      <span
+                        className="song-section-chip"
+                        title={`${section.label || 'Section'} (right-click to change the color)`}
+                        onContextMenu={(event) => sectionColors.openMenu(event, section.label)}
+                      >
+                        {groupShortLabel(section.label || '?')}
+                      </span>
                       <button type="button" className="tiny-button" title="Move up" onClick={() => moveSection(index, index - 1)} disabled={!canEdit || index === 0}>
                         <ArrowUp size={13} />
                       </button>

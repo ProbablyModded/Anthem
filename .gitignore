@@ -15,3 +15,27 @@ apps/presenter/dist-electron/
 
 tools/
 
+
+# Local backups, build outputs and generated files (never committed)
+.backup/
+apps/presenter/web-dist/
+apps/presenter/release/
+apps/server/dist/
+apps/android-tv/.gradle/
+apps/android-tv/build/
+apps/android-tv/app/build/
+apps/android-tv/local.properties
+apps/presenter-redesign/dist/
+# Android TV copies of the built-in backgrounds (130-200 MB each): made at build time by
+# scripts/make-tv-backgrounds.mjs from the WebMs.
+apps/web/public/backgrounds/tv/
+*.part.mp4
+# Secrets and local settings
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+# Local tools and stray files
+FEATURE_GAPS.7z
+apps/presenter/FlowWorkspace.tsx

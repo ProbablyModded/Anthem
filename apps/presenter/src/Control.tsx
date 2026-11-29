@@ -63,7 +63,9 @@ import {
   createTextElement,
   getTheme,
   setThemeOverrides,
+  setSectionColors,
   slideText,
+  BUILT_IN_BACKGROUNDS,
 } from '@anthem/shared';
 import type { ThemeOverrides } from '@anthem/shared';
 import { SlideView } from '@anthem/renderer';
@@ -141,6 +143,13 @@ try {
 } catch {
   // Built-in themes are fine.
 }
+try {
+  // The church's section colors (verse, chorus…), kept for offline use.
+  const cachedSectionColors = localStorage.getItem('anthem.presenter.sectionColors');
+  if (cachedSectionColors) setSectionColors(JSON.parse(cachedSectionColors) as Record<string, string>);
+} catch {
+  // The pastel defaults are fine.
+}
 
 export function Control() {
   const [serverUrl, setServerUrl] = useState(() => localStorage.getItem('anthem.presenter.server') ?? 'http://localhost:3000');
@@ -209,6 +218,7 @@ export function Control() {
     verse: number;
   } | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
   const [audienceOpen, setAudienceOpen] = useState(false);
   const [quickTitle, setQuickTitle] = useState('');
   const [quickText, setQuickText] = useState('');
@@ -504,6 +514,8 @@ export function Control() {
 
   // Use the church's global slide themes (Settings → Themes) for quick screens
   // and Next Verse, and keep a copy for offline Sundays.
+  // Bumped when the section colors load, so colored labels and chips re-render.
+  const [, setSectionColorVersion] = useState(0);
   useEffect(() => {
     if (!token || !user) return;
     let base: string;
@@ -514,7 +526,12 @@ export function Control() {
     }
     void fetch(`${base}/api/settings`, { headers: { Authorization: `Bearer ${token}` } })
       .then((response) => (response.ok ? response.json() : null))
-      .then((data: { settings?: { themes?: ThemeOverrides } } | null) => {
+      .then((data: { settings?: { themes?: ThemeOverrides; sectionColors?: Record<string, string> } } | null) => {
+        if (data?.settings?.sectionColors) {
+          setSectionColors(data.settings.sectionColors);
+          localStorage.setItem('anthem.presenter.sectionColors', JSON.stringify(data.settings.sectionColors));
+          setSectionColorVersion((value) => value + 1);
+        }
         if (!data?.settings?.themes) return;
         setThemeOverrides(data.settings.themes);
         localStorage.setItem('anthem.presenter.themes', JSON.stringify(data.settings.themes));
@@ -680,6 +697,8 @@ export function Control() {
 
   const mediaKinds = useMemo(() => {
     const values: Record<string, MediaKind> = {};
+    // Built-in backgrounds ship with the presenter; their files come from its local asset server.
+    for (const background of BUILT_IN_BACKGROUNDS) values[background.id] = background.kind;
     for (const media of loaded?.snapshot.media ?? []) values[media.id] = media.kind;
     return values;
   }, [loaded]);
@@ -824,6 +843,23 @@ export function Control() {
     }
   }, [api, lightingEnabled, lightingHost, lightingPort, current, index, live, black]);
   const cachedIds = useMemo(() => new Set(cached.map((item) => item.serviceId)), [cached]);
+  // Services the top-bar switcher offers: published ones from the server, plus downloaded copies.
+  const serviceOptions = useMemo(() => {
+    const options = new Map<string, { id: string; title: string; date: string; source: 'online' | 'cached' }>();
+    for (const entry of services) {
+      if (entry.publishedVersion) options.set(entry.id, { id: entry.id, title: entry.title, date: entry.serviceDate, source: 'online' });
+    }
+    for (const entry of cached) {
+      if (!options.has(entry.serviceId)) {
+        options.set(entry.serviceId, { id: entry.serviceId, title: entry.title, date: entry.serviceDate, source: 'cached' });
+      }
+    }
+    const current = loaded?.snapshot.service;
+    if (current && !options.has(current.id)) {
+      options.set(current.id, { id: current.id, title: current.title, date: current.serviceDate, source: 'cached' });
+    }
+    return [...options.values()];
+  }, [services, cached, loaded]);
 
   useEffect(() => {
     if (!api || restoring || !loaded || slides.length === 0) return;
@@ -2365,7 +2401,32 @@ export function Control() {
             <strong>Anthem</strong>
             <span>{mode === 'editor' ? 'Service Editor' : 'Presenter'}</span>
           </div>
-          {service ? <span className="presenter-service-title">{service.title}</span> : null}
+          {service ? (
+            <select
+              className="presenter-service-title"
+              value={service.id}
+              disabled={live || Boolean(busyService)}
+              title={live ? 'Stop live to switch services' : 'Switch service'}
+              aria-label="Switch service"
+              onChange={(event) => {
+                const id = event.target.value;
+                if (id === service.id) return;
+                // Same flow as the Services drawer: download the latest published version
+                // when signed in, otherwise open the copy on this computer.
+                const online = services.find((entry) => entry.id === id && entry.publishedVersion);
+                if (online && token) void prepareService(online);
+                else if (cachedIds.has(id)) void openCached(id);
+              }}
+            >
+              {serviceOptions.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.title}
+                  {entry.date ? ` · ${formatDate(entry.date)}` : ''}
+                  {entry.source === 'cached' ? ' (downloaded)' : ''}
+                </option>
+              ))}
+            </select>
+          ) : null}
         </div>
 
         <div className="mode-toggle" role="group" aria-label="Application mode">
@@ -2430,11 +2491,6 @@ export function Control() {
                   <Play size={15} /> {serviceTarget ? 'Start flow' : 'Go live'}
                 </button>
               )}
-              {user ? (
-                <button type="button" className="top-icon-button" onClick={doLogout} title={`Sign out ${user.name}`}>
-                  <LogOut size={15} />
-                </button>
-              ) : null}
             </>
           ) : (
             <>
@@ -2494,7 +2550,7 @@ export function Control() {
             {user ? (
               <div className="signed-in">
                 <span><CheckCircle2 size={13} /> {user.email}</span>
-                <button type="button" onClick={doLogout}>Sign out</button>
+                <button type="button" onClick={() => setSignOutConfirmOpen(true)}>Sign out</button>
               </div>
             ) : (
               <form className="login-stack" onSubmit={doLogin}>
@@ -2729,6 +2785,10 @@ export function Control() {
                 onClear={() => setClear((value) => !value)}
                 onTogglePreview={togglePreview}
                 liveTools={liveTools}
+                screenTransition={presentationLayout.screenTransition}
+                screenTransitionDuration={presentationLayout.screenTransitionDuration ?? 500}
+                lyricFlow={presentationLayout.lyricFlow}
+                onScreenTransitionChange={(patch) => changePresentationLayout(patch)}
               />
             </>
           )}
@@ -2744,6 +2804,17 @@ export function Control() {
               <X size={14} /> Close
             </button>
           </div>
+          {user ? (
+            <div className="setup-section">
+              <div className="side-title">Account</div>
+              <p className="setup-hint">
+                Signed in as <strong>{user.name}</strong> ({user.email}) on {serverUrl}.
+              </p>
+              <button type="button" className="p-button ghost" onClick={() => setSignOutConfirmOpen(true)}>
+                <LogOut size={14} /> Sign out…
+              </button>
+            </div>
+          ) : null}
           <div className="setup-section">
             <div className="side-title">Live tools</div>
             <p className="setup-hint">Overlays and spontaneous messages that change the audience output immediately.</p>
@@ -2799,7 +2870,7 @@ export function Control() {
                 ))}
               </select>
             </label>
-            <label className="toggle-row" title="Proclaim-style: the current lyric sits on top, the next verse waits below and glides up when you advance.">
+            <label className="toggle-row" title="Scrolling lyrics: the current lyric sits on top, the next verse waits below and glides up when you advance.">
               <span>Lyric scrolling on the audience output</span>
               <input
                 type="checkbox"
@@ -3487,6 +3558,46 @@ export function Control() {
             if (slide) setBlack(false);
           }}
         />
+      ) : null}
+
+      {signOutConfirmOpen ? (
+        <div className="quick-backdrop" onMouseDown={() => setSignOutConfirmOpen(false)}>
+          <div
+            className="quick-modal confirm-modal"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="sign-out-confirm-title"
+            onMouseDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') setSignOutConfirmOpen(false);
+            }}
+          >
+            <div>
+              <span className="p-eyebrow">Account</span>
+              <h2 id="sign-out-confirm-title">Are you sure you want to sign out?</h2>
+              <p className="setup-hint">
+                Downloaded services stay on this computer, but you'll need to sign in again to update services or open
+                the Service Editor.
+              </p>
+            </div>
+            <div className="quick-actions">
+              <button type="button" className="p-button ghost" onClick={() => setSignOutConfirmOpen(false)} autoFocus>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="p-button danger"
+                onClick={() => {
+                  setSignOutConfirmOpen(false);
+                  setSettingsOpen(false);
+                  doLogout();
+                }}
+              >
+                <LogOut size={14} /> Sign out
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
 
       {quickOpen ? (

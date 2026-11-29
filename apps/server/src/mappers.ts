@@ -135,18 +135,6 @@ export function toCustomFont(row: Row): CustomFont {
 }
 
 export function toService(row: Row): Service {
-  let checklist: Record<string, boolean> = {};
-  try {
-    const parsed = JSON.parse(str(row, 'checklist', '{}'));
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      checklist = Object.fromEntries(
-        Object.entries(parsed).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean'),
-      );
-    }
-  } catch {
-    checklist = {};
-  }
-
   return {
     id: str(row, 'id'),
     title: str(row, 'title'),
@@ -154,7 +142,6 @@ export function toService(row: Row): Service {
     serviceTime: str(row, 'service_time'),
     status: str(row, 'status', 'draft') as Service['status'],
     notes: str(row, 'notes'),
-    checklist,
     spotifyPlaylistId: str(row, 'spotify_playlist_id'),
     spotifyPlaylistName: str(row, 'spotify_playlist_name'),
     version: num(row, 'version', 1),

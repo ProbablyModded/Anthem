@@ -85,7 +85,6 @@ export interface Service {
   serviceTime: string;
   status: ServiceStatus;
   notes: string;
-  checklist: Record<string, boolean>;
   spotifyPlaylistId?: string;
   spotifyPlaylistName?: string;
   version: number;
@@ -330,6 +329,10 @@ export interface Slide {
   sectionId?: string;
   /** Chord chart carried through to the stage display. */
   chords?: string;
+  /** Pins the section label (VERSE 1, the scripture reference…) to a corner of the slide. */
+  labelPosition?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+  /** Set by a theme that presents lyrics with Lyric Flow (its settings for this slide). */
+  lyricFlow?: import('./lyricFlow.js').LyricFlowSettings;
 }
 
 export interface SnapshotAsset {
@@ -379,12 +382,21 @@ export interface PresentationLayout {
   horizontalAlign: 'left' | 'center' | 'right';
   /** Scripture is re-split into slides of this many lines (0 keeps the designed slides). */
   scriptureLines?: number;
-  /** Proclaim-style lyric scrolling on the audience output (songs and scripture). */
+  /** Scrolling lyrics on the audience output (songs and scripture). */
   lyricScroll?: boolean;
   /** The same scrolling lyrics on the stage display / web stage. */
   lyricScrollStage?: boolean;
   /** Default transition length in ms when a slide doesn't set its own. */
   defaultDuration?: number;
+  /**
+   * Live screen-control choice from the operator. 'cut' swaps instantly; 'transition'
+   * crossfades over screenTransitionDuration. Unset keeps each slide's own transition.
+   */
+  screenTransition?: 'transition' | 'cut' | 'lyric-flow';
+  /** Crossfade length in ms for screenTransition 'transition' (100–3000). */
+  screenTransitionDuration?: number;
+  /** Lyric Flow look for the whole show (sizes, colors, spacing, timing); see lyricFlow.ts. */
+  lyricFlow?: Partial<import('./lyricFlow.js').LyricFlowSettings>;
 }
 
 export interface PresentationState {

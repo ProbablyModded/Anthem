@@ -36,6 +36,18 @@ process.on('uncaughtExceptionMonitor', (error) => appendDiagnostic('uncaughtExce
 process.on('unhandledRejection', (reason) => appendDiagnostic('unhandledRejection', reason));
 
 const isDev = Boolean(process.env.ANTHEM_PRESENTER_DEV_URL);
+// Dev only: the Service Editor loads the web app's Vite dev server (hot reload, dev tools
+// such as the annotate overlay) instead of the bundled build. Never used in packaged builds.
+const webDevUrl = isDev ? (process.env.ANTHEM_WEB_DEV_URL || 'http://localhost:5173').replace(/\/+$/, '') : null;
+// Dev only: ANTHEM_PRESENTER_LOCK_SIZE=1920x1080 locks the control window's CSS viewport to that
+// size (to preview how it looks on such a monitor). If the screen is too small in DIPs, the page is
+// zoomed out so the CSS viewport stays exactly that size. Unset = normal resizable window.
+const lockSize = (() => {
+  if (!isDev) return null;
+  const match = /^(\d{3,5})x(\d{3,5})$/i.exec(String(process.env.ANTHEM_PRESENTER_LOCK_SIZE || '').trim());
+  return match ? { width: Number(match[1]), height: Number(match[2]) } : null;
+})();
+let controlZoom = 1;
 
 // Only one presenter may own the projectors, the OSC port, and the cache.
 const hasInstanceLock = app.requestSingleInstanceLock();
@@ -192,23 +204,32 @@ function startAssetServer() {
 
       const url = new URL(request.url || '/', 'http://127.0.0.1');
       const isFont = url.pathname.startsWith('/fonts/');
-      if (!url.pathname.startsWith('/media/') && !isFont) {
+      const isBuiltIn = url.pathname.startsWith('/builtin/');
+      if (!url.pathname.startsWith('/media/') && !isFont && !isBuiltIn) {
         response.writeHead(404);
         response.end('Not found');
         return;
       }
 
       const parts = url.pathname.split('/').filter(Boolean);
-      if (parts.length !== 3) {
+      if (parts.length !== (isBuiltIn ? 2 : 3)) {
         response.writeHead(400);
         response.end('Bad path');
         return;
       }
 
-      const [, id, filename] = parts;
-      const root = path.resolve(isFont ? fontsCache : mediaCache, id);
-      const filePath = path.resolve(root, decodeURIComponent(filename));
-      if (!filePath.startsWith(root + path.sep) || !existsSync(filePath)) {
+      let root;
+      let filePath;
+      if (isBuiltIn) {
+        // Built-in backgrounds ship inside the app (web-dist/backgrounds), so they work offline.
+        root = builtInBackgroundsRoot();
+        filePath = root ? path.resolve(root, decodeURIComponent(parts[1])) : '';
+      } else {
+        const [, id, filename] = parts;
+        root = path.resolve(isFont ? fontsCache : mediaCache, id);
+        filePath = path.resolve(root, decodeURIComponent(filename));
+      }
+      if (!root || !filePath.startsWith(path.resolve(root) + path.sep) || !existsSync(filePath)) {
         response.writeHead(404);
         response.end('Not found');
         return;
@@ -876,12 +897,87 @@ function normalizeServer(value) {
 function layoutEditorView() {
   if (!editorView || !controlWindow || controlWindow.isDestroyed()) return;
   const [width, height] = controlWindow.getContentSize();
+  // The presenter's top bar is EDITOR_TOP_OFFSET CSS px; with a dev size lock it is zoomed too.
+  const top = Math.round(EDITOR_TOP_OFFSET * controlZoom);
   editorView.setBounds({
     x: 0,
-    y: EDITOR_TOP_OFFSET,
+    y: top,
     width,
-    height: Math.max(0, height - EDITOR_TOP_OFFSET),
+    height: Math.max(0, height - top),
   });
+}
+
+/**
+ * Dev size lock for one webContents: device emulation (as in DevTools device mode) fixes the page's
+ * CSS viewport at exactly viewSize and scales it by controlZoom to fit the window. It applies only to
+ * this webContents, so output/stage windows on the same origin are unaffected.
+ */
+function applyLockZoom(contents, viewSize = lockSize) {
+  if (!lockSize || !contents || contents.isDestroyed()) return;
+  contents.enableDeviceEmulation({
+    screenPosition: 'desktop',
+    screenSize: { width: lockSize.width, height: lockSize.height },
+    viewPosition: { x: 0, y: 0 },
+    viewSize: { width: viewSize.width, height: viewSize.height },
+    deviceScaleFactor: 0,
+    scale: controlZoom,
+  });
+}
+
+/**
+ * Dev size lock for the Services editor view. Device emulation on a WebContentsView crashes Electron
+ * natively (Chromium abort), so this view uses a plain per-view zoom instead: same scale as the control
+ * window, giving it a ~lockSize.width CSS px viewport (±1px from rounding at fractional Windows scaling).
+ */
+function applyEditorLockZoom(contents) {
+  if (!lockSize || !contents || contents.isDestroyed()) return;
+  contents.setZoomMode('isolated');
+  contents.setZoomFactor(controlZoom);
+}
+
+/** Dev size lock: content area = lockSize × zoom, zoom chosen so it fits the display's work area. */
+function applyControlLock() {
+  if (!lockSize || !controlWindow || controlWindow.isDestroyed()) return;
+  const work = screen.getDisplayMatching(controlWindow.getBounds()).workArea;
+  const [outerWidth, outerHeight] = controlWindow.getSize();
+  const [contentWidth, contentHeight] = controlWindow.getContentSize();
+  const frameWidth = outerWidth - contentWidth;
+  const frameHeight = outerHeight - contentHeight;
+  const fit = Math.min(1, (work.width - frameWidth) / lockSize.width, (work.height - frameHeight) / lockSize.height);
+  const scale = screen.getDisplayMatching(controlWindow.getBounds()).scaleFactor || 1;
+  // Pick the largest content size that fits where width, height and their physical pixels are
+  // all whole numbers, so the page sees exactly lockSize CSS px (no ±1px rounding at 125% etc.).
+  let width = Math.floor(lockSize.width * fit);
+  let height = Math.round((lockSize.height * width) / lockSize.width);
+  for (let candidate = width; candidate > width - 400 && candidate > 0; candidate -= 1) {
+    const candidateHeight = (lockSize.height * candidate) / lockSize.width;
+    const whole = (value) => Math.abs(value - Math.round(value)) < 1e-6;
+    if (whole(candidateHeight) && whole(candidate * scale) && whole(candidateHeight * scale)) {
+      width = candidate;
+      height = candidateHeight;
+      break;
+    }
+  }
+  controlZoom = width / lockSize.width;
+  if (controlWindow.isMaximized()) controlWindow.unmaximize();
+  // At fractional Windows scaling, making the window non-resizable or pinning min/max sizes changes
+  // the content area by a couple of DIP. So the size is set once and user resizes are blocked in
+  // 'will-resize' (registered in createControlWindow) instead.
+  controlWindow.setMaximizable(false);
+  controlWindow.setFullScreenable(false);
+  controlWindow.setMinimumSize(1, 1);
+  controlWindow.setContentSize(width, height);
+  const [finalWidth, finalHeight] = controlWindow.getSize();
+  controlWindow.setPosition(
+    Math.round(work.x + Math.max(0, (work.width - finalWidth) / 2)),
+    Math.round(work.y + Math.max(0, (work.height - finalHeight) / 2)),
+  );
+  applyLockZoom(controlWindow.webContents);
+  if (editorView) applyEditorLockZoom(editorView.webContents);
+  layoutEditorView();
+  console.log(
+    `[anthem-presenter] dev size lock ${lockSize.width}x${lockSize.height}: content ${width}x${height} DIP (actual ${controlWindow.getContentSize().join('x')}), scale ${scale}, zoom ${controlZoom.toFixed(4)}`,
+  );
 }
 
 function webDistRoot() {
@@ -1007,7 +1103,22 @@ async function openServiceEditor({ serverUrl, token, serviceId, route }) {
   editorTarget = remoteBase;
   editorToken = token;
   let base = remoteBase;
-  if (webDistRoot()) {
+  // Dev: use the web Vite dev server when it is running (it proxies /api to the local server).
+  const useWebDev = webDevUrl
+    ? await fetch(`${webDevUrl}/`, { cache: 'no-store' }).then((response) => response.ok).catch(() => false)
+    : false;
+  if (useWebDev) {
+    base = webDevUrl;
+    await session.defaultSession.cookies.set({
+      url: webDevUrl,
+      name: 'anthem_session',
+      value: token,
+      path: '/',
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: webDevUrl.startsWith('https://'),
+    });
+  } else if (webDistRoot()) {
     await startEditorServer();
     base = `http://127.0.0.1:${editorPort}`;
   }
@@ -1042,6 +1153,18 @@ async function openServiceEditor({ serverUrl, token, serviceId, route }) {
       if (/^https?:\/\//i.test(url)) void require('electron').shell.openExternal(url);
       return { action: 'deny' };
     });
+    if (lockSize) {
+      editorView.webContents.on('did-finish-load', () => {
+        applyEditorLockZoom(editorView?.webContents);
+        setTimeout(() => {
+          if (!editorView || editorView.webContents.isDestroyed()) return;
+          editorView.webContents
+            .executeJavaScript('[window.innerWidth, window.innerHeight]')
+            .then(([w, h]) => console.log(`[anthem-presenter] dev size lock: Services editor viewport ${w}x${h} CSS px`))
+            .catch(() => undefined);
+        }, 500);
+      });
+    }
     editorView.webContents.on('render-process-gone', () => {
       setTimeout(() => {
         if (editorView && !editorView.webContents.isDestroyed()) editorView.webContents.reload();
@@ -1056,6 +1179,7 @@ async function openServiceEditor({ serverUrl, token, serviceId, route }) {
     controlWindow.contentView.addChildView(editorView);
     editorAttached = true;
   }
+  applyEditorLockZoom(editorView.webContents);
   layoutEditorView();
   const safeRoute = typeof route === 'string' && route.startsWith('/') && !route.startsWith('//') ? route : null;
   const target = safeRoute
@@ -1084,8 +1208,30 @@ function closeServiceEditor() {
   return true;
 }
 
+/** Folder holding the built-in backgrounds bundled with the app (or the web app's, in development). */
+function builtInBackgroundsRoot() {
+  const candidates = [
+    path.join(__dirname, '..', 'web-dist', 'backgrounds'),
+    path.join(__dirname, '..', '..', 'web', 'dist', 'backgrounds'),
+    path.join(__dirname, '..', '..', 'web', 'public', 'backgrounds'),
+  ];
+  return candidates.find((candidate) => existsSync(candidate)) ?? null;
+}
+
+/** Asset URLs for the built-in backgrounds: `builtin-<name>` → its .webm (motion) or .png (still). */
+function builtInAssetUrls() {
+  const root = builtInBackgroundsRoot();
+  const urls = {};
+  if (!root) return urls;
+  for (const entry of fs.readdirSync(root)) {
+    const match = /^([a-z0-9-]+)\.(webm|png)$/.exec(entry);
+    if (match) urls[`builtin-${match[1]}`] = `${assetBase()}/builtin/${encodeURIComponent(entry)}`;
+  }
+  return urls;
+}
+
 function cachedFor(record) {
-  const assetUrls = {};
+  const assetUrls = builtInAssetUrls();
   for (const media of record.payload.media || []) {
     const filename = record.files?.[media.id];
     if (!filename) continue;
@@ -1571,10 +1717,9 @@ app.whenReady().then(async () => {
   }, 5000);
 
   controlWindow = new BrowserWindow({
-    width: 1420,
-    height: 900,
-    minWidth: 1100,
-    minHeight: 720,
+    ...(lockSize
+      ? { width: lockSize.width, height: lockSize.height, useContentSize: true, maximizable: false }
+      : { width: 1420, height: 900, minWidth: 1100, minHeight: 720 }),
     backgroundColor: '#0b0d12',
     title: 'Anthem Presenter',
     webPreferences: {
@@ -1585,6 +1730,22 @@ app.whenReady().then(async () => {
     },
   });
   loadView(controlWindow, 'control');
+  if (lockSize) {
+    applyControlLock();
+    controlWindow.on('will-resize', (event) => event.preventDefault());
+    controlWindow.on('maximize', () => controlWindow?.unmaximize());
+    // Zoom resets on navigation/reload; keep the locked CSS viewport.
+    controlWindow.webContents.on('did-finish-load', () => {
+      applyLockZoom(controlWindow?.webContents);
+      setTimeout(() => {
+        if (!controlWindow || controlWindow.isDestroyed()) return;
+        controlWindow.webContents
+          .executeJavaScript('[window.innerWidth, window.innerHeight, window.devicePixelRatio]')
+          .then(([w, h, dpr]) => console.log(`[anthem-presenter] dev size lock: control viewport ${w}x${h} CSS px (devicePixelRatio ${dpr})`))
+          .catch(() => undefined);
+      }, 500);
+    });
+  }
   controlWindow.on('close', (event) => {
     if (quitConfirmed) return;
     const onAir = Boolean(lastState?.live) && !lastState?.black;
