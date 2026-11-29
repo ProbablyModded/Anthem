@@ -1,0 +1,50 @@
+{
+  "name": "@anthem/server-windows",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Anthem Server for Windows: runs the Anthem server in the background with a tray icon.",
+  "author": "Anthem",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "stage": "node scripts/stage.mjs",
+    "start": "electron .",
+    "package": "node scripts/stage.mjs && electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^45.3.4",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "app.anthem.server",
+    "productName": "Anthem Server",
+    "icon": "build/icon.png",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "build/tray.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "stage",
+        "to": "server"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Anthem Server",
+      "runAfterFinish": true
+    }
+  }
+}

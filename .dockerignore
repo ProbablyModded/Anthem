@@ -14,3 +14,4 @@ release
 apps/presenter/web-dist
 apps/presenter/node_modules
 apps/presenter-redesign/node_modules
+apps/server-windows

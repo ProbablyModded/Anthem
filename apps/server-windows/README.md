@@ -1,0 +1,32 @@
+# Anthem Server for Windows
+
+A Windows installer for the Anthem server. It installs a small tray app that runs the server
+in the background and opens Anthem in your browser.
+
+- **Runtime:** the server runs on a bundled Node.js runtime, so nothing else needs to be installed.
+- **Data:** the database, media, fonts and logs live in `%ProgramData%\Anthem`, never in the install folder. Uninstalling or updating keeps them.
+- **Tray menu:**
+  - Open Anthem
+  - Stop / Start / Restart server
+  - Start when I sign in to Windows (on by default)
+  - Open data folder
+  - Open server log
+  - Quit
+- **Port:** 3000 by default. To change it, set `"port"` in `%ProgramData%\Anthem\server-settings.json` and restart the server from the tray menu. Other people on the network can open `http://<this-pc>:3000`.
+- **First sign-in:** `admin@anthem.local` / `changeme-please` (as with Docker). Change it right away in Settings → Account.
+- **ffmpeg:** used for video thumbnails and transcoding. It is not bundled. Install it (for example `winget install Gyan.FFmpeg`), or set `FFMPEG_PATH` / `FFPROBE_PATH` in the system environment. Everything else works without it.
+
+## Building the installer
+
+From a full checkout with root dependencies installed (`npm ci` at the root), Node 24+ and ffmpeg on PATH (for the Android TV copies of the built-in backgrounds):
+
+```powershell
+npm --prefix apps/server-windows install
+npm run package:server
+```
+
+The installer is written to `apps/server-windows/release/Anthem Server Setup <version>.exe`.
+
+`scripts/stage.mjs` builds the web app and lays out the server, its production dependencies, `tsx` and the Node.js runtime in `stage/`. electron-builder then packs that next to the tray app.
+
+For testing, `ANTHEM_DATA_DIR` and `ANTHEM_SERVER_PORT` override the data folder and port.
