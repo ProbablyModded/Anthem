@@ -477,6 +477,14 @@ function migrate(): void {
       PRAGMA user_version = 21;
     `);
   }
+
+  if (version < 22) {
+    // Where a song was imported from (CCLI SongSelect): page URLs, offered keys, stored files (JSON).
+    db.exec(`
+      ALTER TABLE songs ADD COLUMN source TEXT NOT NULL DEFAULT '{}';
+      PRAGMA user_version = 22;
+    `);
+  }
 }
 
 migrate();

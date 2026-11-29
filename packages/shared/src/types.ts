@@ -36,6 +36,8 @@ export interface Song {
   /** Named arrangements (ProPresenter style). \rrangement\ mirrors the active one. */
   arrangements?: import('./arrangement.js').SongArrangement[];
   activeArrangementId?: string;
+  /** Where the song was imported from (CCLI SongSelect), with its stored files. */
+  source?: import('./songSource.js').SongSource | null;
   createdAt: string;
   updatedAt: string;
 }

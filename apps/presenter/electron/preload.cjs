@@ -63,3 +63,17 @@ if (process.env.ANTHEM_PRESENTER_HIDDEN === '1' && process.env.ANTHEM_PRESENTER_
     windowLayout: () => ipcRenderer.invoke('test-window-layout'),
   });
 }
+
+// SongSelect (the embedded browser and importer live in the main process).
+contextBridge.exposeInMainWorld('anthemSongSelect', {
+  open: () => ipcRenderer.invoke('songselect-open'),
+  close: () => ipcRenderer.invoke('songselect-close'),
+  setBounds: (rect) => ipcRenderer.invoke('songselect-bounds', rect),
+  navigate: (action, url) => ipcRenderer.invoke('songselect-navigate', action, url),
+  state: () => ipcRenderer.invoke('songselect-state'),
+  importSong: (options) => ipcRenderer.invoke('songselect-import', options),
+  getAnotherKey: (options) => ipcRenderer.invoke('songselect-get-key', options),
+  library: () => ipcRenderer.invoke('songselect-library'),
+  onState: (callback) => subscribe('songselect-state', callback),
+  onProgress: (callback) => subscribe('songselect-progress', callback),
+});

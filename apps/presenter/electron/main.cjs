@@ -1733,6 +1733,28 @@ function writeStoredSession(value) {
 ipcMain.handle('session-get', () => readStoredSession());
 ipcMain.handle('session-set', (_event, value) => writeStoredSession(value ?? null));
 
+// SongSelect: embedded browser + importer (see songselect.cjs).
+let songSelect = null;
+function getSongSelect() {
+  if (!songSelect) {
+    songSelect = require('./songselect.cjs').createSongSelect({
+      app,
+      getControlWindow: () => controlWindow,
+      readStoredSession,
+      testMode: TEST_HIDDEN,
+    });
+  }
+  return songSelect;
+}
+ipcMain.handle('songselect-open', () => getSongSelect().open());
+ipcMain.handle('songselect-close', () => getSongSelect().close());
+ipcMain.handle('songselect-bounds', (_event, rect) => getSongSelect().setBounds(rect));
+ipcMain.handle('songselect-navigate', (_event, action, url) => getSongSelect().navigate(action, url));
+ipcMain.handle('songselect-state', () => getSongSelect().state());
+ipcMain.handle('songselect-import', (_event, options) => getSongSelect().importSong(options ?? {}));
+ipcMain.handle('songselect-get-key', (_event, options) => getSongSelect().getAnotherKey(options ?? {}));
+ipcMain.handle('songselect-library', () => getSongSelect().library());
+
 ipcMain.handle('get-displays', () => {
   const primary = primaryDisplay().id;
   const control = controlDisplayId();

@@ -1,0 +1,562 @@
+'use strict';
+
+/**
+ * SongSelect in the presenter: an embedded browser (WebContentsView) on songselect.ccli.com with its
+ * own persistent session (so the sign-in sticks), and an importer that adds the open song to the
+ * Anthem library: metadata, lyrics (structured sections) and the chord / lead sheet PDFs in one key.
+ *
+ * - The page runs sandboxed with no preload. Anthem only reads the rendered page and clicks visible
+ *   controls through executeJavaScript (see songselect-adapter.cjs); it never calls SongSelect's
+ *   internal routes, never reuses download URLs, and never reads cookies, storage or credentials.
+ * - Downloads are captured with the session's will-download, one at a time, paced like a person.
+ * - A verification / limit / blocked page stops the import and says exactly what was not imported.
+ * - Lyric text is never logged.
+ */
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { WebContentsView, session } = require('electron');
+const adapter = require('./songselect-adapter.cjs');
+
+const REAL_ORIGIN = 'https://songselect.ccli.com';
+const PARTITION = 'persist:songselect';
+
+class StopImport extends Error {}
+
+// Same rules as packages/shared/src/songSource.ts (the Electron main process can't load the TS package).
+const VIEWS = { viewlyrics: 'lyrics', viewchordsheet: 'chords', viewleadsheet: 'lead' };
+function parseSongSelectUrl(href, allowedOrigins) {
+  let parsed;
+  try {
+    parsed = new URL(href);
+  } catch {
+    return null;
+  }
+  if (!allowedOrigins.includes(parsed.origin)) return null;
+  const match = /^\/songs\/(\d{1,12})\/([a-z0-9-]{1,200})(?:\/(viewlyrics|viewchordsheet|viewleadsheet))?\/?$/i.exec(parsed.pathname);
+  if (!match) return null;
+  return { ccliId: match[1], slug: match[2].toLowerCase(), view: match[3] ? VIEWS[match[3].toLowerCase()] : 'song' };
+}
+function songSelectUrls(origin, page) {
+  const base = `${origin}/songs/${page.ccliId}/${page.slug}`;
+  return { songUrl: base, lyricsUrl: `${base}/viewlyrics`, chordsUrl: `${base}/viewchordsheet`, leadUrl: `${base}/viewleadsheet` };
+}
+function hasSongFile(source, resource, key) {
+  return Boolean(source && Array.isArray(source.files) && source.files.some((file) => file.resource === resource && (resource === 'lyrics' || file.key === key)));
+}
+
+function createSongSelect({ app, getControlWindow, readStoredSession, testMode }) {
+  // Test-only: a local mock SongSelect (never in packaged builds, only in hidden test mode).
+  const testOrigin =
+    testMode && !app.isPackaged && process.env.ANTHEM_SONGSELECT_TEST_ORIGIN
+      ? new URL(process.env.ANTHEM_SONGSELECT_TEST_ORIGIN).origin
+      : null;
+  const songOrigins = testOrigin ? [REAL_ORIGIN, testOrigin] : [REAL_ORIGIN];
+  const homeUrl = `${testOrigin ?? REAL_ORIGIN}/`;
+  const paceMs = testOrigin ? Number(process.env.ANTHEM_SONGSELECT_PACE_MS || 150) : 1500;
+  const waitScale = testOrigin ? 0.4 : 1;
+
+  let view = null;
+  let attached = false;
+  let bounds = { x: 0, y: 0, width: 0, height: 0 };
+  let busy = false;
+  let pendingDownload = null;
+  let lastInfo = { keys: [], currentKey: '', metaKey: '' };
+  let navigationWaiters = [];
+
+  const log = (message) => console.log(`[anthem-songselect] ${message}`);
+  const send = (channel, payload) => {
+    const win = getControlWindow();
+    if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+  };
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /** Where the embedded browser may go: SongSelect, CCLI sign-in pages (https only), and the test mock. */
+  function navigationAllowed(href) {
+    try {
+      const url = new URL(href);
+      if (testOrigin) return url.origin === testOrigin || href === 'about:blank';
+      return url.protocol === 'https:' && (url.hostname === 'ccli.com' || url.hostname.endsWith('.ccli.com'));
+    } catch {
+      return false;
+    }
+  }
+
+  function parsePage(href) {
+    return parseSongSelectUrl(href, songOrigins);
+  }
+
+  // --- downloads ------------------------------------------------------------------------------------
+  const ses = session.fromPartition(PARTITION);
+  ses.on('will-download', (_event, item, contents) => {
+    // Only downloads Anthem asked for, from the SongSelect view; anything else is cancelled.
+    if (!view || contents !== view.webContents || !pendingDownload) {
+      item.cancel();
+      return;
+    }
+    const pending = pendingDownload;
+    pendingDownload = null;
+    clearTimeout(pending.startTimer);
+    const temp = path.join(os.tmpdir(), `anthem-songselect-${crypto.randomUUID()}`);
+    item.setSavePath(temp);
+    let interrupted = false;
+    // An interrupted download would otherwise wait to be resumed; treat it as failed instead.
+    item.on('updated', (_e, state) => {
+      if (state === 'interrupted' && !interrupted) {
+        interrupted = true;
+        item.cancel();
+      }
+    });
+    const limit = setTimeout(() => {
+      interrupted = true;
+      item.cancel();
+    }, 120000);
+    item.once('done', (_e, state) => {
+      clearTimeout(limit);
+      pending.resolve({
+        state: interrupted && state !== 'completed' ? 'interrupted' : state,
+        path: temp,
+        filename: item.getFilename(),
+        mimeType: item.getMimeType() || 'application/octet-stream',
+        size: item.getReceivedBytes(),
+      });
+    });
+  });
+
+  /** Arms the download capture; resolves with { state: 'none' } if no download starts in time. */
+  function expectDownload(startTimeoutMs) {
+    return new Promise((resolve) => {
+      const entry = { resolve };
+      entry.startTimer = setTimeout(() => {
+        if (pendingDownload === entry) pendingDownload = null;
+        resolve({ state: 'none' });
+      }, startTimeoutMs);
+      pendingDownload = entry;
+    });
+  }
+
+  // --- the view -------------------------------------------------------------------------------------
+  function ensureView() {
+    if (view && !view.webContents.isDestroyed()) return view;
+    view = new WebContentsView({
+      webPreferences: { partition: PARTITION, nodeIntegration: false, contextIsolation: true, sandbox: true },
+    });
+    view.setBackgroundColor('#ffffff');
+    const contents = view.webContents;
+    contents.setWindowOpenHandler(({ url }) => {
+      // Pop-ups (e.g. sign-in) open in the same view when allowed; everything else is refused.
+      if (navigationAllowed(url)) void contents.loadURL(url);
+      return { action: 'deny' };
+    });
+    const guard = (event, url) => {
+      if (!navigationAllowed(url)) {
+        event.preventDefault();
+        log('blocked a navigation outside SongSelect');
+        send('songselect-state', { ...stateSnapshot(), notice: 'That page is outside SongSelect and was not opened.' });
+      }
+    };
+    contents.on('will-navigate', guard);
+    contents.on('will-redirect', guard);
+    const onNavigated = () => {
+      lastInfo = { keys: [], currentKey: '', metaKey: '' };
+      send('songselect-state', stateSnapshot());
+      const waiters = navigationWaiters;
+      navigationWaiters = [];
+      for (const waiter of waiters) waiter();
+      void refreshPageInfo();
+    };
+    contents.on('did-navigate', onNavigated);
+    contents.on('did-navigate-in-page', onNavigated);
+    contents.on('page-title-updated', () => send('songselect-state', stateSnapshot()));
+    return view;
+  }
+
+  function stateSnapshot() {
+    const url = view && !view.webContents.isDestroyed() ? view.webContents.getURL() : '';
+    const page = url ? parsePage(url) : null;
+    return {
+      open: attached,
+      url,
+      title: view && !view.webContents.isDestroyed() ? view.webContents.getTitle() : '',
+      song: page,
+      busy,
+      keys: lastInfo.keys,
+      defaultKey: lastInfo.currentKey || lastInfo.metaKey,
+      canGoBack: Boolean(view && view.webContents.navigationHistory?.canGoBack()),
+      canGoForward: Boolean(view && view.webContents.navigationHistory?.canGoForward()),
+    };
+  }
+
+  /** After a navigation: read the song's key and (on a sheet page) the offered keys, for the dropdown. */
+  async function refreshPageInfo() {
+    if (!view || busy) return;
+    const page = parsePage(view.webContents.getURL());
+    if (!page) return;
+    await sleep(400 * waitScale);
+    try {
+      if (page.view === 'chords' || page.view === 'lead') {
+        const keys = await exec(adapter.readKeys());
+        if (keys?.found) lastInfo = { ...lastInfo, keys: keys.keys, currentKey: keys.current };
+      } else if (page.view === 'song') {
+        const meta = await exec(adapter.readMetadata());
+        lastInfo = { ...lastInfo, metaKey: meta?.key ?? '' };
+      }
+    } catch {
+      // Informational only.
+    }
+    send('songselect-state', stateSnapshot());
+  }
+
+  function layout() {
+    const win = getControlWindow();
+    if (!view || !attached || !win || win.isDestroyed()) return;
+    view.setBounds({
+      x: Math.round(bounds.x),
+      y: Math.round(bounds.y),
+      width: Math.max(0, Math.round(bounds.width)),
+      height: Math.max(0, Math.round(bounds.height)),
+    });
+  }
+
+  async function open() {
+    const win = getControlWindow();
+    if (!win || win.isDestroyed()) throw new Error('The presenter window is not available.');
+    ensureView();
+    if (!attached) {
+      win.contentView.addChildView(view);
+      attached = true;
+    }
+    layout();
+    if (!view.webContents.getURL() || view.webContents.getURL() === 'about:blank') {
+      await view.webContents.loadURL(homeUrl).catch(() => undefined);
+    }
+    send('songselect-state', stateSnapshot());
+    return stateSnapshot();
+  }
+
+  function close() {
+    const win = getControlWindow();
+    if (view && attached && win && !win.isDestroyed()) {
+      try {
+        win.contentView.removeChildView(view);
+      } catch {
+        // Already detached.
+      }
+    }
+    attached = false;
+    send('songselect-state', stateSnapshot());
+    return true;
+  }
+
+  function setBounds(rect) {
+    if (rect && typeof rect === 'object') bounds = { x: Number(rect.x) || 0, y: Number(rect.y) || 0, width: Number(rect.width) || 0, height: Number(rect.height) || 0 };
+    layout();
+    return true;
+  }
+
+  function navigate(action, url) {
+    if (!view) return false;
+    const contents = view.webContents;
+    if (action === 'back' && contents.navigationHistory.canGoBack()) contents.navigationHistory.goBack();
+    else if (action === 'forward' && contents.navigationHistory.canGoForward()) contents.navigationHistory.goForward();
+    else if (action === 'reload') contents.reload();
+    else if (action === 'home') void contents.loadURL(homeUrl).catch(() => undefined);
+    else if (action === 'url' && typeof url === 'string' && navigationAllowed(url)) void contents.loadURL(url).catch(() => undefined);
+    return true;
+  }
+
+  // --- page helpers ---------------------------------------------------------------------------------
+  const exec = (source) => view.webContents.executeJavaScript(source, true);
+
+  /** Loads a page and waits until one of the named adapter targets (or a challenge) has rendered. */
+  async function go(url, waitFor, timeoutMs = 15000) {
+    if (!navigationAllowed(url)) throw new Error('That page is outside SongSelect.');
+    await view.webContents.loadURL(url).catch(() => undefined);
+    const end = Date.now() + timeoutMs * waitScale + 2000;
+    while (Date.now() < end) {
+      const blocked = await exec(adapter.detectChallenge()).catch(() => ({ blocked: false }));
+      if (blocked.blocked) throw new StopImport(`SongSelect showed a verification or limit page ("${blocked.what}")`);
+      if (await exec(adapter.exists(waitFor)).catch(() => false)) return true;
+      await sleep(250);
+    }
+    return false;
+  }
+
+  async function guard() {
+    const blocked = await exec(adapter.detectChallenge()).catch(() => ({ blocked: false }));
+    if (blocked.blocked) throw new StopImport(`SongSelect showed a verification or limit page ("${blocked.what}")`);
+  }
+
+  /** When SongSelect asks to sign in, wait (up to 10 min) until the user is back on a song page. */
+  async function waitForSongPage(progress) {
+    if (parsePage(view.webContents.getURL())) return;
+    progress('signin', 'waiting', 'Sign in to SongSelect in the window; the download continues afterwards.');
+    const end = Date.now() + 10 * 60 * 1000;
+    while (Date.now() < end) {
+      await new Promise((resolve) => {
+        navigationWaiters.push(resolve);
+        setTimeout(resolve, 2000);
+      });
+      if (parsePage(view.webContents.getURL())) {
+        progress('signin', 'done', 'Signed in.');
+        return;
+      }
+    }
+    throw new StopImport('Timed out waiting for the SongSelect sign-in');
+  }
+
+  // --- the Anthem server ----------------------------------------------------------------------------
+  async function api(method, route, body) {
+    const stored = readStoredSession();
+    if (!stored?.serverUrl || !stored?.token) throw new Error('Sign in to the Anthem server first.');
+    const response = await fetch(`${stored.serverUrl.replace(/\/+$/, '')}${route}`, {
+      method,
+      headers: { Authorization: `Bearer ${stored.token}`, ...(body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}) },
+      body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined,
+    });
+    const text = await response.text();
+    const data = text ? JSON.parse(text) : {};
+    if (!response.ok) throw new Error(data.error || `Anthem server error ${response.status}`);
+    return data;
+  }
+
+  async function uploadFile(song, resource, key, download, sourceUrl) {
+    const form = new FormData();
+    // Fields before the file, so the server sees them first.
+    form.append('resource', resource);
+    form.append('key', key);
+    form.append('sourceUrl', sourceUrl);
+    const bytes = await fs.promises.readFile(download.path);
+    form.append('file', new Blob([bytes], { type: download.mimeType }), download.filename || `${resource}.bin`);
+    try {
+      return await api('POST', `/api/songs/${encodeURIComponent(song.id)}/files`, form);
+    } finally {
+      await fs.promises.rm(download.path, { force: true }).catch(() => undefined);
+    }
+  }
+
+  // --- import steps ---------------------------------------------------------------------------------
+  const shared = () => ({ hasSongFile, songSelectUrls });
+
+  async function downloadSheet({ song, resource, key, url, progress, keysSeen }) {
+    const label = resource === 'chords' ? 'Chord sheet' : 'Lead sheet';
+    if (shared().hasSongFile(song.source, resource, key)) {
+      progress(resource, 'skipped', `${label} in ${key} is already in the library.`);
+      return { song, status: 'skipped' };
+    }
+    const buttons = resource === 'chords' ? 'chordSheetDownloadButton' : 'leadSheetDownloadButton';
+    const ready = await go(url, ['keySelector', buttons, 'exportMenu']);
+    if (!parsePage(view.webContents.getURL())) {
+      await waitForSongPage(progress);
+      await go(url, ['keySelector', buttons, 'exportMenu']);
+    }
+    if (!ready && !(await exec(adapter.exists(['keySelector', buttons, 'exportMenu'])).catch(() => false))) {
+      progress(resource, 'missing', `SongSelect has no ${label.toLowerCase()} for this song.`);
+      return { song, status: 'missing' };
+    }
+    const keys = await exec(adapter.readKeys());
+    if (keys.found && keysSeen) keysSeen(keys.keys, keys.current);
+    if (keys.found && !keys.keys.includes(key)) {
+      progress(resource, 'failed', `${label}: SongSelect doesn't offer the key ${key}.`);
+      return { song, status: 'failed' };
+    }
+    if (keys.found && keys.current !== key) {
+      const picked = await exec(adapter.selectKey(key));
+      if (!picked.ok) {
+        progress(resource, 'failed', `${label}: couldn't pick ${key} in the key selector.`);
+        return { song, status: 'failed' };
+      }
+      const end = Date.now() + 10000 * waitScale + 1000;
+      let current = '';
+      while (Date.now() < end) {
+        await sleep(200);
+        await guard();
+        current = (await exec(adapter.readKeys()).catch(() => ({ current: '' }))).current;
+        if (current === key) break;
+      }
+      if (current !== key) {
+        progress(resource, 'failed', `${label}: the page didn't switch to ${key}.`);
+        return { song, status: 'failed' };
+      }
+      await sleep(400 * waitScale);
+    }
+    progress(resource, 'running', `Downloading the ${label.toLowerCase()} in ${key}…`);
+    const waiting = expectDownload(15000 * waitScale + 2000);
+    const clicked = await exec(adapter.clickDownload(buttons));
+    if (!clicked.ok) {
+      if (pendingDownload) pendingDownload = null;
+      await guard();
+      progress(resource, clicked.reason === 'no-download-button' ? 'missing' : 'failed', `${label}: ${clicked.reason === 'no-download-button' ? 'no PDF download on this page' : 'the download button is disabled'}.`);
+      return { song, status: clicked.reason === 'no-download-button' ? 'missing' : 'failed' };
+    }
+    const download = await waiting;
+    if (download.state !== 'completed') {
+      if (download.path) await fs.promises.rm(download.path, { force: true }).catch(() => undefined);
+      await guard();
+      progress(resource, 'failed', `${label} in ${key}: the download ${download.state === 'none' ? "didn't start" : `was ${download.state}`}.`);
+      return { song, status: 'failed' };
+    }
+    const result = await uploadFile(song, resource, key, download, url);
+    log(`${resource} ${key}: stored ${download.size} bytes`);
+    progress(resource, 'done', `${label} in ${key} added.`);
+    await sleep(paceMs);
+    return { song: result.song, status: 'done' };
+  }
+
+  async function importSong({ key } = {}) {
+    if (busy) throw new Error('An import is already running.');
+    if (!view) throw new Error('Open SongSelect first.');
+    const startUrl = view.webContents.getURL();
+    const page = parsePage(startUrl);
+    if (!page) throw new Error('Open a song on SongSelect first.');
+    busy = true;
+    send('songselect-state', stateSnapshot());
+    const results = [];
+    const progress = (part, status, message) => {
+      results.push({ part, status, message });
+      send('songselect-progress', { part, status, message });
+    };
+    const origin = new URL(startUrl).origin;
+    const urls = shared().songSelectUrls(origin, page);
+    let song = null;
+    const remaining = new Set(['lyrics', 'chords', 'lead']);
+    try {
+      progress('lyrics', 'running', 'Reading the song…');
+      await go(urls.songUrl, ['title']);
+      const meta = await exec(adapter.readMetadata());
+      if (meta.ccliNumber && meta.ccliNumber !== page.ccliId) throw new Error('The page shows a different CCLI number than its address.');
+      await go(urls.lyricsUrl, ['lyricsContainer']);
+      const lyrics = await exec(adapter.readLyrics());
+      log(`song ${page.ccliId}: ${lyrics.sections.length} lyric sections read`);
+      const sourceBase = {
+        provider: 'songselect',
+        ccliId: page.ccliId,
+        ...urls,
+        keys: lastInfo.keys,
+        defaultKey: meta.key || '',
+        attribution: [meta.copyright, `CCLI Song # ${page.ccliId}`].filter(Boolean).join('\n'),
+      };
+      const existing = (await api('GET', `/api/songs?ccli=${encodeURIComponent(page.ccliId)}`)).songs.find((entry) => entry.source?.ccliId === page.ccliId) ?? null;
+      if (existing) {
+        song = (await api('PATCH', `/api/songs/${encodeURIComponent(existing.id)}`, { source: { ...existing.source, ...sourceBase, keys: existing.source.keys.length ? existing.source.keys : sourceBase.keys } })).song;
+        progress('lyrics', 'skipped', 'This song is already in the library; adding what is missing.');
+      } else {
+        if (!lyrics.found || lyrics.sections.length === 0) progress('lyrics', 'missing', 'No lyrics were found on the page.');
+        song = (
+          await api('POST', '/api/songs', {
+            title: meta.title || page.slug.replace(/-/g, ' '),
+            author: meta.writers || meta.artist || '',
+            ccli: page.ccliId,
+            copyright: meta.copyright || '',
+            songKey: meta.key || '',
+            sections: lyrics.sections.map((section) => ({ label: section.label, text: section.text, chords: '' })),
+            source: sourceBase,
+          })
+        ).song;
+        progress('lyrics', 'done', `Lyrics added (${lyrics.sections.length} sections).`);
+      }
+      // The lyrics page's own download, when it offers one.
+      if (!shared().hasSongFile(song.source, 'lyrics', '') && (await exec(adapter.exists(['lyricsDownloadButton'])).catch(() => false))) {
+        const waiting = expectDownload(8000 * waitScale + 1000);
+        const clicked = await exec(adapter.clickDownload('lyricsDownloadButton'));
+        const download = clicked.ok ? await waiting : { state: 'none' };
+        if (!clicked.ok && pendingDownload) pendingDownload = null;
+        if (download.state === 'completed') {
+          song = (await uploadFile(song, 'lyrics', '', download, urls.lyricsUrl)).song;
+          progress('lyrics', 'done', 'Lyrics file saved.');
+          await sleep(paceMs);
+        } else {
+          if (download.path) await fs.promises.rm(download.path, { force: true }).catch(() => undefined);
+          await guard();
+          progress('lyrics', 'info', 'The lyrics page offered no file to download.');
+        }
+      }
+      remaining.delete('lyrics');
+
+      // Keys: read them from the chord sheet's key selector; the target is the picked key or the default.
+      let keys = song.source?.keys ?? [];
+      let defaultKey = meta.key || song.source?.defaultKey || '';
+      const keysSeen = async (list, current) => {
+        if (list.length && (!keys.length || current)) {
+          keys = list;
+          if (!song.source?.keys?.length || !song.source.defaultKey) {
+            defaultKey = defaultKey || current;
+            song = (await api('PATCH', `/api/songs/${encodeURIComponent(song.id)}`, { source: { ...song.source, keys: list, defaultKey: song.source?.defaultKey || current || defaultKey } })).song;
+          }
+        }
+      };
+      let target = key || '';
+      if (!target) {
+        await go(urls.chordsUrl, ['keySelector', 'chordSheetDownloadButton', 'exportMenu']);
+        const found = await exec(adapter.readKeys());
+        if (found.found) {
+          await keysSeen(found.keys, found.current);
+          target = found.current || defaultKey;
+        } else {
+          target = defaultKey;
+        }
+      }
+      if (!target) throw new Error("Couldn't tell which key to download (no key selector or song key on the page).");
+      for (const resource of ['chords', 'lead']) {
+        const outcome = await downloadSheet({ song, resource, key: target, url: resource === 'chords' ? urls.chordsUrl : urls.leadUrl, progress, keysSeen });
+        song = outcome.song;
+        remaining.delete(resource);
+      }
+    } catch (error) {
+      const stopped = error instanceof StopImport;
+      for (const part of remaining) progress(part, stopped ? 'stopped' : 'failed', `${stopped ? 'Stopped' : 'Failed'}: ${error.message}. Not imported.`);
+      log(`import stopped: ${stopped ? 'challenge or limit page' : error.message}`);
+    } finally {
+      busy = false;
+      send('songselect-state', stateSnapshot());
+      void refreshPageInfo();
+    }
+    return { song, results };
+  }
+
+  /** "Get another key…": one key, chord and/or lead sheet, through the stored page URLs. */
+  async function getAnotherKey({ songId, key, resources }) {
+    if (busy) throw new Error('An import is already running.');
+    await open();
+    const song0 = (await api('GET', `/api/songs/${encodeURIComponent(songId)}`)).song;
+    if (!song0?.source) throw new Error('This song was not imported from SongSelect.');
+    const wanted = (Array.isArray(resources) ? resources : ['chords', 'lead']).filter((entry) => entry === 'chords' || entry === 'lead');
+    if (song0.source.keys.length && !song0.source.keys.includes(key)) throw new Error(`SongSelect doesn't list the key ${key} for this song.`);
+    busy = true;
+    send('songselect-state', stateSnapshot());
+    const results = [];
+    const progress = (part, status, message) => {
+      results.push({ part, status, message });
+      send('songselect-progress', { part, status, message });
+    };
+    let song = song0;
+    const remaining = new Set(wanted);
+    try {
+      for (const resource of wanted) {
+        const url = resource === 'chords' ? song.source.chordsUrl : song.source.leadUrl;
+        if (!url || !parsePage(url)) throw new Error('The stored SongSelect page address is not valid.');
+        const outcome = await downloadSheet({ song, resource, key, url, progress });
+        song = outcome.song;
+        remaining.delete(resource);
+      }
+    } catch (error) {
+      const stopped = error instanceof StopImport;
+      for (const part of remaining) progress(part, stopped ? 'stopped' : 'failed', `${stopped ? 'Stopped' : 'Failed'}: ${error.message}. Not imported.`);
+    } finally {
+      busy = false;
+      send('songselect-state', stateSnapshot());
+      void refreshPageInfo();
+    }
+    return { song, results };
+  }
+
+  async function library() {
+    const songs = (await api('GET', '/api/songs')).songs.filter((song) => song.source?.provider === 'songselect');
+    return songs;
+  }
+
+  return { open, close, setBounds, navigate, importSong, getAnotherKey, library, state: stateSnapshot, layout };
+}
+
+module.exports = { createSongSelect, parseSongSelectUrl, songSelectUrls, hasSongFile };

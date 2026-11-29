@@ -183,6 +183,14 @@ Still to do:
   - Scraping SongSelect likely conflicts with CCLI's terms of use, so the preferred route is an official API or partnership: see [CCLI_PARTNERSHIP.md](CCLI_PARTNERSHIP.md) and [CCLI_OUTREACH_EMAIL.md](CCLI_OUTREACH_EMAIL.md).
   - Safer interim option: import the files a licensed user downloads from SongSelect themselves (.usr, .txt and ChordPro). Anthem doesn't import these yet.
   - Show the CCLI license number and song copyright on slides, and report song usage to CCLI.
+  - Built (2026-11-29): SongSelect in the presenter (music-note button in the top bar).
+    - CCLI's own site runs in an embedded browser (isolated, sandboxed, sign-in kept in its own session), with an Anthem toolbar.
+    - "Add this song" works on an open song page (detected on normal and in-page navigation; songselect.ccli.com only, one song per click). It imports the metadata, the lyrics as structured sections, the lyrics page's own download, and the chord and lead PDFs in the default key or a key picked in the dropdown.
+    - "Imported songs" → "Get another key…" fetches more keys later through the stored page URLs; downloaded keys show as present.
+    - Each song keeps its CCLI ID, page URLs, offered keys and attribution in songs.source (migration v22). Files are stored unmodified under song-files/{CCLI}/{resource}/{key}/ on the server.
+    - Pages are driven only by reading and clicking the rendered page. All selectors live in apps/presenter/electron/songselect-adapter.cjs. No internal routes are called, and no download URLs are stored or reused.
+    - One download at a time with pauses. Existing files are skipped, so a re-run resumes. A verification or limit page stops the import and says what was not imported. Lyric text is never logged.
+    - Tested only against a local mock of SongSelect. The real site's selectors, key switching and download limits are still unverified and need a check with a real account.
 
 ## Milestone 5 — Operations
 

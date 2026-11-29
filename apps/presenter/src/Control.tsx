@@ -86,6 +86,7 @@ import { formatDate } from './format';
 import { FlowWorkspace } from './FlowWorkspace';
 import { AudiencePanel } from './AudiencePanel';
 import { ScreensPanel, numberDisplays, roleLabel } from './ScreensPanel';
+import { SongSelectPanel } from './SongSelectPanel';
 import { FontFaceStyles } from './FontFaceStyles';
 import { ApiError, getMe, getServices, login, normalizeServer, serverRequest, spotifyNowPlaying, spotifySectionResume, spotifySectionStart, spotifySectionStop, uploadAudio } from './api';
 import { ArrangementPanel } from './ArrangementPanel';
@@ -306,6 +307,7 @@ export function Control() {
   /** The screen the operator (control) window belongs on; found again on launch and after hot-plug. */
   const [controlDisplayId, setControlDisplayId] = useState<number | null>(null);
   const [screensOpen, setScreensOpen] = useState(false);
+  const [songSelectOpen, setSongSelectOpen] = useState(false);
   const screenIds: ScreenSetupIds = {
     controlId: controlDisplayId,
     outputIds,
@@ -2965,6 +2967,11 @@ export function Control() {
               >
                 <Monitor size={16} />
               </button>
+              {window.anthemSongSelect ? (
+                <button type="button" className="top-icon-button" title="SongSelect: add songs from CCLI SongSelect" onClick={() => setSongSelectOpen(true)}>
+                  <Music2 size={16} />
+                </button>
+              ) : null}
               <button type="button" className="top-icon-button" title="Screens: choose what each screen is for" onClick={() => setScreensOpen(true)}>
                 <MonitorCog size={16} />
               </button>
@@ -4376,6 +4383,8 @@ export function Control() {
           </div>
         </div>
       ) : null}
+
+      {songSelectOpen ? <SongSelectPanel onClose={() => setSongSelectOpen(false)} notify={flash} /> : null}
 
       {screensOpen ? (
         <ScreensPanel

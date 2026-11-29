@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { config } from '../config.js';
 import type { FastifyPluginAsync } from 'fastify';
-import type { Song, SongSection } from '@anthem/shared';
-import { normalizeSongArrangements, paginateLyrics, refreshSongSlides } from '@anthem/shared';
+import type { Song, SongSection, SongSourceFile } from '@anthem/shared';
+import { hasSongFile, normalizeSongArrangements, paginateLyrics, refreshSongSlides, safePathSegment, sanitizeSongSource } from '@anthem/shared';
 import { db } from '../db.js';
 import { requireAuth, requireRole } from '../auth.js';
 import { toServiceItem, toSong } from '../mappers.js';
@@ -60,7 +65,12 @@ function refreshServiceItemsForSong(song: Song): number {
 
 export const songRoutes: FastifyPluginAsync = async (app) => {
   app.get('/api/songs', { preHandler: requireAuth }, async (request) => {
-    const query = request.query as { q?: string };
+    const query = request.query as { q?: string; ccli?: string };
+    if (typeof query.ccli === 'string' && query.ccli.trim()) {
+      // Exact CCLI number (the SongSelect importer finds a song it imported before).
+      const rows = db.prepare('SELECT * FROM songs WHERE ccli = ? ORDER BY created_at').all(query.ccli.trim().slice(0, 50)) as Record<string, unknown>[];
+      return { songs: rows.map(toSong) };
+    }
     const search = typeof query.q === 'string' ? query.q.trim() : '';
     const rows = search
       ? (db
@@ -141,6 +151,11 @@ export const songRoutes: FastifyPluginAsync = async (app) => {
       now,
       now,
     );
+    const source = sanitizeSongSource(body.source);
+    if (source) {
+      // Files are only added through the files endpoint.
+      db.prepare('UPDATE songs SET source = ? WHERE id = ?').run(JSON.stringify({ ...source, files: [] }), id);
+    }
     if (body.arrangements !== undefined) {
       const arrangements = normalizeSongArrangements(body.arrangements, sections);
       const active = arrangements.find((entry) => entry.id === body.activeArrangementId) ?? arrangements[0];
@@ -213,6 +228,12 @@ export const songRoutes: FastifyPluginAsync = async (app) => {
       updates.push('arrangement = ?');
       values.push(JSON.stringify(arrangement));
     }
+    if (body.source !== undefined) {
+      // Page URLs, offered keys and attribution; the stored file list is kept (files come from the files endpoint).
+      const source = sanitizeSongSource(body.source);
+      updates.push('source = ?');
+      values.push(JSON.stringify(source ? { ...source, files: existingSong.source?.files ?? [] } : {}));
+    }
     if (updates.length === 0) return reply.code(400).send({ error: 'Nothing to update.' });
     updates.push('updated_at = ?');
     values.push(new Date().toISOString());
@@ -222,6 +243,87 @@ export const songRoutes: FastifyPluginAsync = async (app) => {
     const updatedItems = body.sections !== undefined ? refreshServiceItemsForSong(song) : 0;
     emitWebhook('song.updated', { songId: song.id, title: song.title, author: song.author });
     return { song, updatedItems };
+  });
+
+  /**
+   * Adds a file imported from SongSelect (lyrics, chord sheet or lead sheet) to a song. The file is
+   * stored unmodified under song-files/{ccliId}/{resource}/{key}/ with its original name, and
+   * listed in the song's source. A resource/key that is already stored is not replaced (resume).
+   */
+  app.post('/api/songs/:id/files', { preHandler: requireRole('admin', 'editor') }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const row = db.prepare('SELECT * FROM songs WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!row) return reply.code(404).send({ error: 'Song not found.' });
+    const song = toSong(row);
+    const source = song.source;
+    if (!source) return reply.code(400).send({ error: 'This song was not imported from SongSelect.' });
+    const data = await request.file();
+    if (!data) return reply.code(400).send({ error: 'Send a file.' });
+    const field = (name: string) => {
+      const value = (data.fields[name] as { value?: unknown } | undefined)?.value;
+      return typeof value === 'string' ? value : '';
+    };
+    const resource = field('resource');
+    if (resource !== 'lyrics' && resource !== 'chords' && resource !== 'lead') {
+      await data.file.resume();
+      return reply.code(400).send({ error: 'Unknown resource.' });
+    }
+    const key = resource === 'lyrics' ? '' : field('key').trim().slice(0, 12);
+    if (resource !== 'lyrics' && !key) {
+      await data.file.resume();
+      return reply.code(400).send({ error: 'A key is required for chord and lead sheets.' });
+    }
+    if (hasSongFile(source, resource, key)) {
+      await data.file.resume();
+      return { song, skipped: true };
+    }
+    const filename = safePathSegment(data.filename ?? '', `${resource}.bin`);
+    const folder = join(config.dataDir, 'song-files', safePathSegment(source.ccliId, 'unknown'), resource, resource === 'lyrics' ? '_' : safePathSegment(key, 'key'));
+    await mkdir(folder, { recursive: true });
+    const target = join(folder, filename);
+    const temp = join(config.tmpDir, `${randomUUID()}-songfile`);
+    await pipeline(data.file, createWriteStream(temp));
+    if (data.file.truncated) {
+      await rm(temp, { force: true });
+      return reply.code(413).send({ error: 'That file is larger than the upload limit.' });
+    }
+    await rename(temp, target);
+    const size = await stat(target).then((value) => value.size).catch(() => 0);
+    const file: SongSourceFile = {
+      id: randomUUID(),
+      resource,
+      key,
+      filename,
+      mimeType: (data.mimetype || 'application/octet-stream').slice(0, 120),
+      size,
+      sourceUrl: field('sourceUrl'),
+      importedAt: new Date().toISOString(),
+    };
+    const next = sanitizeSongSource({ ...source, files: [...source.files, file] });
+    db.prepare('UPDATE songs SET source = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(next), new Date().toISOString(), id);
+    return reply.code(201).send({ song: toSong(db.prepare('SELECT * FROM songs WHERE id = ?').get(id) as Record<string, unknown>), file });
+  });
+
+  /** Downloads a stored SongSelect file, as it was saved. */
+  app.get('/api/songs/:id/files/:fileId', { preHandler: requireAuth }, async (request, reply) => {
+    const { id, fileId } = request.params as { id: string; fileId: string };
+    const row = db.prepare('SELECT * FROM songs WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    const source = row ? toSong(row).source : null;
+    const file = source?.files.find((entry) => entry.id === fileId);
+    if (!source || !file) return reply.code(404).send({ error: 'File not found.' });
+    const path = join(
+      config.dataDir,
+      'song-files',
+      safePathSegment(source.ccliId, 'unknown'),
+      file.resource,
+      file.resource === 'lyrics' ? '_' : safePathSegment(file.key, 'key'),
+      safePathSegment(file.filename, 'file'),
+    );
+    const exists = await stat(path).then(() => true).catch(() => false);
+    if (!exists) return reply.code(404).send({ error: 'The stored file is missing.' });
+    reply.header('Content-Type', file.mimeType || 'application/octet-stream');
+    reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`);
+    return reply.send(createReadStream(path));
   });
 
   app.delete('/api/songs/:id', { preHandler: requireRole('admin', 'editor') }, async (request, reply) => {
