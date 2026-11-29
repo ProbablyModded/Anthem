@@ -30,3 +30,18 @@ The installer is written to `apps/server-windows/release/Anthem Server Setup <ve
 `scripts/stage.mjs` builds the web app and lays out the server, its production dependencies, `tsx` and the Node.js runtime in `stage/`. electron-builder then packs that next to the tray app.
 
 For testing, `ANTHEM_DATA_DIR` and `ANTHEM_SERVER_PORT` override the data folder and port.
+
+## Testing an installer without touching the PC's Start Menu
+
+Install it per-user into a temporary folder **without shortcuts**, test it, then uninstall it:
+
+```powershell
+& ".\Anthem Server Setup <version>.exe" /S /currentuser --updated /D=C:\temp\anthem-server-test
+& "C:\temp\anthem-server-test\Uninstall Anthem Server.exe" /S /currentuser
+```
+
+- `/currentuser` keeps everything per-user: the install folder, the uninstall entry, and the Start Menu shortcut in your own profile, never `C:\ProgramData\...\Start Menu`.
+- `--updated` stops it creating a desktop shortcut.
+- The silent uninstall removes the shortcut and the uninstall entry. Check that nothing named "Anthem Server" is left in either Start Menu folder.
+- Don't delete a test folder without running its uninstaller, or its Start Menu shortcut is left pointing at nothing.
+- Before launching the test copy, set `ANTHEM_DATA_DIR` and `ANTHEM_SERVER_PORT` so it doesn't use `%ProgramData%\Anthem` or port 3000.
