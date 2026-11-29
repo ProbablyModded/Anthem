@@ -30,6 +30,7 @@ interface SongSelectApi {
   importSong: (options: { key?: string }) => Promise<{ song: Song | null; results: Progress[] }>;
   getAnotherKey: (options: { songId: string; key: string; resources: Array<'chords' | 'lead'> }) => Promise<{ song: Song | null; results: Progress[] }>;
   library: () => Promise<Song[]>;
+  diagnose?: () => Promise<{ logPath: string | null }>;
   onState: (callback: (state: SongSelectState) => void) => () => void;
   onProgress: (callback: (progress: Progress) => void) => () => void;
   onOpenRequest?: (callback: (request: { songId?: string }) => void) => () => void;
@@ -200,6 +201,19 @@ export function SongSelectPanel({
               {state?.busy ? <Loader2 size={14} className="spin" /> : <Music2 size={14} />} {state?.busy ? 'Importing…' : 'Add this song'}
             </button>
           </div>
+        ) : null}
+        {!showLibrary && api.diagnose ? (
+          <button
+            type="button"
+            className="p-button ghost"
+            title="Save this page's structure (no lyrics) to the SongSelect log, to help fix imports"
+            disabled={state?.busy}
+            onClick={() =>
+              void api.diagnose?.().then((result) => notify(result.logPath ? `Page structure saved to ` : 'Page structure saved.'))
+            }
+          >
+            Diagnose page
+          </button>
         ) : null}
         <button type="button" className={`p-button ${showLibrary ? 'active' : 'ghost'}`} onClick={() => setShowLibrary((value) => !value)} disabled={state?.busy}>
           <Library size={14} /> {showLibrary ? 'Back to SongSelect' : 'Imported songs'}

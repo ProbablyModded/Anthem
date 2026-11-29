@@ -1760,6 +1760,7 @@ ipcMain.handle('songselect-state', () => getSongSelect().state());
 ipcMain.handle('songselect-import', (_event, options) => getSongSelect().importSong(options ?? {}));
 ipcMain.handle('songselect-get-key', (_event, options) => getSongSelect().getAnotherKey(options ?? {}));
 ipcMain.handle('songselect-library', () => getSongSelect().library());
+ipcMain.handle('songselect-diagnose', () => getSongSelect().diagnose());
 // The Songs page in the Service Editor view asks to open the SongSelect panel (optionally for one song).
 ipcMain.handle('editor-open-songselect', (event, options) => {
   if (!editorView || event.sender !== editorView.webContents) return false;

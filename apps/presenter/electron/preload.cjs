@@ -74,6 +74,7 @@ contextBridge.exposeInMainWorld('anthemSongSelect', {
   importSong: (options) => ipcRenderer.invoke('songselect-import', options),
   getAnotherKey: (options) => ipcRenderer.invoke('songselect-get-key', options),
   library: () => ipcRenderer.invoke('songselect-library'),
+  diagnose: () => ipcRenderer.invoke('songselect-diagnose'),
   onState: (callback) => subscribe('songselect-state', callback),
   onProgress: (callback) => subscribe('songselect-progress', callback),
   // The Service Editor's Songs page asked to open SongSelect (optionally for one song).

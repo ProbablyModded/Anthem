@@ -65,7 +65,36 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
   let lastInfo = { keys: [], currentKey: '', metaKey: '' };
   let navigationWaiters = [];
 
-  const log = (message) => console.log(`[anthem-songselect] ${message}`);
+  // The SongSelect log (userData/songselect.log): steps, results and page structure when a step
+  // fails. Never lyric text: only counts, keys, file names and control labels.
+  const logPath = (() => {
+    try {
+      return path.join(app.getPath('userData'), 'songselect.log');
+    } catch {
+      return null;
+    }
+  })();
+  const log = (message) => {
+    console.log(`[anthem-songselect] ${message}`);
+    if (!logPath) return;
+    try {
+      const stat = fs.existsSync(logPath) ? fs.statSync(logPath) : null;
+      if (stat && stat.size > 2 * 1024 * 1024) fs.renameSync(logPath, `${logPath}.old`);
+      fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${message}\n`);
+    } catch {
+      // Logging must never break an import.
+    }
+  };
+  /** Writes the current page's structure (no lyric text) to the log, for fixing selectors. */
+  async function logSnapshot(reason) {
+    if (!view || view.webContents.isDestroyed()) return;
+    try {
+      const snap = await view.webContents.executeJavaScript(adapter.snapshot(), true);
+      log(`page structure (${reason}): ${JSON.stringify(snap)}`);
+    } catch (error) {
+      log(`page structure (${reason}) unavailable: ${error.message}`);
+    }
+  }
   const send = (channel, payload) => {
     const win = getControlWindow();
     if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
@@ -414,6 +443,8 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
     send('songselect-state', stateSnapshot());
     const results = [];
     const progress = (part, status, message) => {
+      log(`${part} ${status}: ${message}`);
+      if (status === 'failed' || status === 'missing') void logSnapshot(`${part} ${status}`);
       results.push({ part, status, message });
       send('songselect-progress', { part, status, message });
     };
@@ -423,11 +454,21 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
     const remaining = new Set(['lyrics', 'chords', 'lead']);
     try {
       progress('lyrics', 'running', 'Reading the song…');
+      log(`import ${page.ccliId}: start (key ${key || 'default'})`);
       await go(urls.songUrl, ['title']);
-      const meta = await exec(adapter.readMetadata());
+      // SongSelect fills in some details (copyrights, administrators) after the page appears.
+      let meta = await exec(adapter.readMetadata());
+      for (let tries = 0; meta.loading && tries < 16; tries += 1) {
+        await sleep(400 * waitScale);
+        meta = await exec(adapter.readMetadata());
+      }
+      log(`import ${page.ccliId}: metadata title=${meta.title ? 'yes' : 'NO'} writers=${meta.writers ? 'yes' : 'NO'} copyright=${meta.copyright ? 'yes' : 'NO'} key=${meta.key || '-'} ccli=${meta.ccliNumber || '-'}`);
+      if (!meta.title || !meta.copyright) await logSnapshot('song page metadata incomplete');
       if (meta.ccliNumber && meta.ccliNumber !== page.ccliId) throw new Error('The page shows a different CCLI number than its address.');
       await go(urls.lyricsUrl, ['lyricsContainer']);
       const lyrics = await exec(adapter.readLyrics());
+      log(`import ${page.ccliId}: lyrics ${lyrics.sections.length} sections (${lyrics.how || 'none'})`);
+      if (!lyrics.sections.length) await logSnapshot('lyrics page: no sections found');
       log(`song ${page.ccliId}: ${lyrics.sections.length} lyric sections read`);
       const sourceBase = {
         provider: 'songselect',
@@ -439,8 +480,24 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
       };
       const existing = (await api('GET', `/api/songs?ccli=${encodeURIComponent(page.ccliId)}`)).songs.find((entry) => entry.source?.ccliId === page.ccliId) ?? null;
       if (existing) {
-        song = (await api('PATCH', `/api/songs/${encodeURIComponent(existing.id)}`, { source: { ...existing.source, ...sourceBase, keys: existing.source.keys.length ? existing.source.keys : sourceBase.keys } })).song;
-        progress('lyrics', 'skipped', 'This song is already in the library; adding what is missing.');
+        // Fill in what an earlier, incomplete import left empty; never overwrite edits.
+        const fill = {};
+        if (!existing.sections.length && lyrics.sections.length) fill.sections = lyrics.sections.map((section) => ({ label: section.label, text: section.text, chords: '' }));
+        if (meta.title && (!existing.title || existing.title === page.slug.replace(/-/g, ' '))) fill.title = meta.title;
+        if (!existing.author && (meta.writers || meta.artist)) fill.author = meta.writers || meta.artist;
+        if (!existing.copyright && meta.copyright) fill.copyright = meta.copyright;
+        if (!existing.songKey && meta.key) fill.songKey = meta.key;
+        song = (
+          await api('PATCH', `/api/songs/${encodeURIComponent(existing.id)}`, {
+            ...fill,
+            source: { ...existing.source, ...sourceBase, keys: existing.source.keys.length ? existing.source.keys : sourceBase.keys },
+          })
+        ).song;
+        progress(
+          'lyrics',
+          fill.sections ? 'done' : 'skipped',
+          fill.sections ? `Lyrics added (${lyrics.sections.length} sections) to the song already in the library.` : 'This song is already in the library; adding what is missing.',
+        );
       } else {
         if (!lyrics.found || lyrics.sections.length === 0) progress('lyrics', 'missing', 'No lyrics were found on the page.');
         song = (
@@ -482,7 +539,9 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
           keys = list;
           if (!song.source?.keys?.length || !song.source.defaultKey) {
             defaultKey = defaultKey || current;
-            song = (await api('PATCH', `/api/songs/${encodeURIComponent(song.id)}`, { source: { ...song.source, keys: list, defaultKey: song.source?.defaultKey || current || defaultKey } })).song;
+            // The song's key in Anthem is SongSelect's default key, when the song has none yet.
+            const songKey = song.songKey ? {} : { songKey: song.source?.defaultKey || current || defaultKey };
+            song = (await api('PATCH', `/api/songs/${encodeURIComponent(song.id)}`, { ...songKey, source: { ...song.source, keys: list, defaultKey: song.source?.defaultKey || current || defaultKey } })).song;
           }
         }
       };
@@ -528,6 +587,8 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
     send('songselect-state', stateSnapshot());
     const results = [];
     const progress = (part, status, message) => {
+      log(`${part} ${status}: ${message}`);
+      if (status === 'failed' || status === 'missing') void logSnapshot(`${part} ${status}`);
       results.push({ part, status, message });
       send('songselect-progress', { part, status, message });
     };
@@ -553,12 +614,18 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
     return { song, results };
   }
 
+  /** "Diagnose page": records the open page's structure (no lyric text) in the SongSelect log. */
+  async function diagnose() {
+    await logSnapshot('Diagnose page');
+    return { logPath };
+  }
+
   async function library() {
     const songs = (await api('GET', '/api/songs')).songs.filter((song) => song.source?.provider === 'songselect');
     return songs;
   }
 
-  return { open, close, setBounds, navigate, importSong, getAnotherKey, library, state: stateSnapshot, layout };
+  return { open, close, setBounds, navigate, importSong, getAnotherKey, library, diagnose, state: stateSnapshot, layout };
 }
 
 module.exports = { createSongSelect, parseSongSelectUrl, songSelectUrls, hasSongFile };
