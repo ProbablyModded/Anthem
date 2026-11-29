@@ -1054,7 +1054,7 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
 
   app.put('/api/services/:id/items/order', { preHandler: requireRole('admin', 'editor') }, async (request, reply) => {
     const { id } = request.params as { id: string };
-    const body = (request.body ?? {}) as { ids?: unknown };
+    const body = (request.body ?? {}) as { ids?: unknown; sections?: unknown };
     if (!Array.isArray(body.ids) || body.ids.some((value) => typeof value !== 'string')) {
       return reply.code(400).send({ error: 'Send an ordered list of item ids.' });
     }
@@ -1064,10 +1064,22 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
     if (ids.length !== existing.length || ids.some((itemId) => !existingIds.has(itemId))) {
       return reply.code(400).send({ error: 'The item list is out of date.' });
     }
+    // Optional: items moved to another section in the same step (drag and drop between sections).
+    const sections: Record<string, ServiceSection> = {};
+    if (body.sections && typeof body.sections === 'object' && !Array.isArray(body.sections)) {
+      for (const [itemId, section] of Object.entries(body.sections as Record<string, unknown>)) {
+        if (!existingIds.has(itemId) || !isSection(section)) return reply.code(400).send({ error: 'Unknown item or section.' });
+        sections[itemId] = section;
+      }
+    }
     transaction(() => {
       ids.forEach((itemId, index) => {
         db.prepare('UPDATE service_items SET position = ? WHERE id = ? AND service_id = ?').run(index, itemId, id);
       });
+      const now = new Date().toISOString();
+      for (const [itemId, section] of Object.entries(sections)) {
+        db.prepare('UPDATE service_items SET section = ?, updated_at = ? WHERE id = ? AND service_id = ?').run(section, now, itemId, id);
+      }
     });
     bumpService(id);
     return { items: itemsFor(id), service: serviceById(id) };

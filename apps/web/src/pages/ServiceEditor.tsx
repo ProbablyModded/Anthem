@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent as ReactDragEvent,
 } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -70,6 +71,7 @@ import type {
   DefaultContentTemplates,
   SlideStyle,
   TextElement,
+  ServiceSection,
   ServiceSectionsConfig,
 } from '@anthem/shared';
 import {
@@ -118,7 +120,7 @@ import { CommentsPanel } from '../editor/CommentsPanel';
 import { useCustomFonts } from '../fonts';
 
 type SaveState = 'saved' | 'unsaved' | 'saving' | 'error' | 'conflict' | 'offline';
-type PickerTarget = 'background' | 'item-background' | 'image' | 'new-image' | 'countdown';
+type PickerTarget = 'background' | 'item-background' | 'image' | 'new-image' | 'countdown' | 'loop-pre' | 'loop-post';
 
 interface ServiceResponse {
   service: Service;
@@ -181,9 +183,11 @@ function writeOfflineCache(serviceId: string, value: Omit<OfflineServiceCache, '
 
 type StyleScope = 'slide' | 'item' | 'type' | 'service';
 type TemplateItemType = 'song' | 'scripture' | 'slides' | 'media';
-/** One undo step: the current item's slides, or a restyle across several items. */
-/** One undo step: the current item's slides, or several items at once (with their meta when a restyle changed it). */
-type HistoryEntry = Slide[] | { bulk: Record<string, Slide[]>; meta?: Record<string, ServiceItem['meta']> };
+/** One undo step: the current item's slides, several items at once (with their meta when a restyle changed it), or the item order. */
+type HistoryEntry =
+  | Slide[]
+  | { bulk: Record<string, Slide[]>; meta?: Record<string, ServiceItem['meta']> }
+  | { order: Array<{ id: string; section: ServiceSection }> };
 
 const TEMPLATE_TYPE_LABELS: Record<TemplateItemType, string> = {
   song: 'songs',
@@ -283,6 +287,11 @@ export function ServiceEditor() {
   const [saveState, setSaveState] = useState<SaveState>('saved');
   const [offlineMode, setOfflineMode] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  // Which section the Add item dialog adds to (the + on a section card picks it).
+  const [addSection, setAddSection] = useState<ServiceSection>('service');
+  // Drag and drop of items between and within service sections.
+  const [dragItemId, setDragItemId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ section: ServiceSection; beforeId: string | null } | null>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -1422,6 +1431,13 @@ export function ServiceEditor() {
     const item = currentItemRef.current;
     const entry = from.pop();
     if (!item || !entry) return;
+    if (!Array.isArray(entry) && 'order' in entry) {
+      // Item order / sections (drag and drop, Move to section).
+      to.push({ order: sortItems(items).map((existing) => ({ id: existing.id, section: existing.section })) });
+      void saveItemOrder(entry.order);
+      setHistoryVersion((value) => value + 1);
+      return;
+    }
     if (Array.isArray(entry)) {
       to.push(item.slides);
       setItems((current) => current.map((existing) => (existing.id === item.id ? { ...existing, slides: entry } : existing)));
@@ -1519,6 +1535,101 @@ export function ServiceEditor() {
     }
   }
 
+  /** Saves an item order (and sections) in one request. Returns false when it failed. */
+  async function saveItemOrder(order: Array<{ id: string; section: ServiceSection }>): Promise<boolean> {
+    const known = new Map(items.map((entry) => [entry.id, entry.section]));
+    const sectionsChanged: Record<string, ServiceSection> = {};
+    for (const entry of order) if (known.get(entry.id) !== entry.section) sectionsChanged[entry.id] = entry.section;
+    try {
+      const data = await api<{ items: ServiceItem[]; service: Service }>(`/api/services/${serviceId}/items/order`, {
+        method: 'PUT',
+        body: { ids: order.map((entry) => entry.id), sections: sectionsChanged },
+      });
+      // Keep the current item's unsaved slides; take order and section from the server.
+      const current = currentItemRef.current;
+      const next = sortItems(data.items).map((entry) => (current && entry.id === current.id ? { ...current, section: entry.section, position: entry.position } : entry));
+      setItems(next);
+      if (current) {
+        const updated = next.find((entry) => entry.id === current.id);
+        if (updated) currentItemRef.current = updated;
+      }
+      setService(data.service);
+      return true;
+    } catch (caught) {
+      notify(caught instanceof Error ? caught.message : 'Could not reorder the service.', 'error');
+      return false;
+    }
+  }
+
+  /**
+   * Moves an item into a section, before `beforeId` (or to the end of that section). Used by drag
+   * and drop and by the "Move to section" menu. One undo step.
+   */
+  async function placeItem(itemId: string, section: ServiceSection, beforeId: string | null) {
+    if (beforeId === itemId) return;
+    await flushSave();
+    const sorted = sortItems(items);
+    const moving = sorted.find((entry) => entry.id === itemId);
+    if (!moving) return;
+    const before = sorted.map((entry) => ({ id: entry.id, section: entry.section }));
+    const rest = before.filter((entry) => entry.id !== itemId);
+    let index = beforeId ? rest.findIndex((entry) => entry.id === beforeId) : -1;
+    if (index < 0) {
+      // End of the section: after its last item, or (empty section) where the section belongs.
+      const order: ServiceSection[] = ['pre', 'warmup', 'service', 'post'];
+      const lastInSection = rest.map((entry) => entry.section).lastIndexOf(section);
+      index =
+        lastInSection >= 0
+          ? lastInSection + 1
+          : (() => {
+              const later = rest.findIndex((entry) => order.indexOf(entry.section) > order.indexOf(section));
+              return later >= 0 ? later : rest.length;
+            })();
+    }
+    const next = rest.slice();
+    next.splice(index, 0, { id: itemId, section });
+    if (next.every((entry, position) => entry.id === before[position]?.id && entry.section === before[position]?.section)) return;
+    if (!(await saveItemOrder(next))) return;
+    pastRef.current.push({ order: before });
+    if (pastRef.current.length > 80) pastRef.current.shift();
+    futureRef.current = [];
+    lastHistoryAtRef.current = Date.now();
+    setHistoryVersion((value) => value + 1);
+  }
+
+  /** Drag and drop: where an item dropped on `target` goes (before it, or after it on its lower half). */
+  function dropPositionFor(event: ReactDragEvent, target: ServiceItem): { section: ServiceSection; beforeId: string | null } {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    if (event.clientY < rect.top + rect.height / 2) return { section: target.section, beforeId: target.id };
+    const inSection = sortItems(items).filter((entry) => entry.section === target.section && entry.id !== dragItemId);
+    const index = inSection.findIndex((entry) => entry.id === target.id);
+    return { section: target.section, beforeId: inSection[index + 1]?.id ?? null };
+  }
+
+  /** + on a loop section: add a picture or video (library or built-in) to that loop. */
+  async function addMediaToSection(picked: Media, section: ServiceSection) {
+    await flushSave();
+    const builtIn = !media.some((entry) => entry.id === picked.id);
+    try {
+      const body = builtIn
+        ? {
+            type: 'slides',
+            section,
+            title: picked.originalName,
+            themeId: 'midnight',
+            contentTemplateId: null,
+            slides: [createSlide('midnight', { background: backgroundForMedia(picked), elements: [] })],
+          }
+        : { type: 'media', section, sourceId: picked.id, themeId: 'midnight' };
+      const data = await api<{ item: ServiceItem; service: Service }>(`/api/services/${serviceId}/items`, { method: 'POST', body });
+      setItems((list) => sortItems([...list, data.item]));
+      setService(data.service);
+      notify(`Added ${picked.originalName} to the ${section === 'pre' ? 'Pre-Service' : 'Post-Service'} loop.`, 'success');
+    } catch (caught) {
+      notify(caught instanceof Error ? caught.message : 'Could not add the media.', 'error');
+    }
+  }
+
   async function removeItem(item: ServiceItem) {
     if (!window.confirm(`Remove “${item.title}” from the service?`)) return;
     if (item.id !== currentItemRef.current?.id) {
@@ -1608,13 +1719,50 @@ export function ServiceEditor() {
   function renderItemRow(item: ServiceItem) {
     return (
       <div
-        className={item.id === currentItem?.id ? 'item-row active' : 'item-row'}
+        className={[
+          'item-row',
+          item.id === currentItem?.id ? 'active' : '',
+          dragItemId === item.id ? 'is-dragging' : '',
+          dragItemId && dropTarget?.beforeId === item.id ? 'drop-before' : '',
+        ].filter(Boolean).join(' ')}
         key={item.id}
+        data-item-id={item.id}
+        draggable={canEdit}
+        onDragStart={(event) => {
+          if (!canEdit) return;
+          event.dataTransfer.setData('application/x-anthem-item', item.id);
+          event.dataTransfer.effectAllowed = 'move';
+          setDragItemId(item.id);
+        }}
+        onDragEnd={() => {
+          setDragItemId(null);
+          setDropTarget(null);
+        }}
         onContextMenu={(event) => openContextMenu(event, () => itemMenu(item))}
         onDragOver={(event) => {
+          if (event.dataTransfer.types.includes('application/x-anthem-item')) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.dataTransfer.dropEffect = 'move';
+            const next = dropPositionFor(event, item);
+            if (next.section !== dropTarget?.section || next.beforeId !== dropTarget?.beforeId) setDropTarget(next);
+            return;
+          }
           if (event.dataTransfer.types.includes('application/x-anthem-media')) event.preventDefault();
         }}
-        onDrop={(event) => handleItemDrop(event, item)}
+        onDrop={(event) => {
+          const draggedId = event.dataTransfer.getData('application/x-anthem-item');
+          if (draggedId) {
+            event.preventDefault();
+            event.stopPropagation();
+            const target = dropPositionFor(event, item);
+            setDragItemId(null);
+            setDropTarget(null);
+            void placeItem(draggedId, target.section, target.beforeId);
+            return;
+          }
+          handleItemDrop(event, item);
+        }}
       >
         <button type="button" className="item-main" onClick={() => chooseItem(item)}>
           <span className="item-icon">{itemIcon(item.type)}</span>
@@ -1758,7 +1906,35 @@ export function ServiceEditor() {
     const countdownMedia = sections.countdown.mediaId ? mediaById.get(sections.countdown.mediaId) : null;
     const start = service ? countdownStart(service.serviceDate, service.serviceTime, sections.countdown.seconds) : null;
     return (
-      <section className={`section-card section-${kind} ${enabled ? '' : 'is-off'}`} key={kind} aria-label={labels[kind]}>
+      <section
+        className={[
+          'section-card',
+          `section-${kind}`,
+          enabled ? '' : 'is-off',
+          dragItemId && dropTarget?.section === sectionOf[kind] ? 'is-drop-target' : '',
+          dragItemId && dropTarget?.section === sectionOf[kind] && dropTarget.beforeId === null ? 'drop-end' : '',
+        ].filter(Boolean).join(' ')}
+        key={kind}
+        aria-label={labels[kind]}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes('application/x-anthem-item')) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          // Over the card but not over an item: the end of this section.
+          if (dropTarget?.section !== sectionOf[kind] || dropTarget.beforeId !== null) setDropTarget({ section: sectionOf[kind], beforeId: null });
+        }}
+        onDragLeave={(event) => {
+          if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null) && dropTarget?.section === sectionOf[kind]) setDropTarget(null);
+        }}
+        onDrop={(event) => {
+          const draggedId = event.dataTransfer.getData('application/x-anthem-item');
+          if (!draggedId) return;
+          event.preventDefault();
+          setDragItemId(null);
+          setDropTarget(null);
+          void placeItem(draggedId, sectionOf[kind], null);
+        }}
+      >
         <header className="section-card-head" onClick={() => setCollapsedSections((current) => ({ ...current, [kind]: !collapsed }))}>
           <span className="section-card-icon">{icons[kind]}</span>
           <span className="section-card-title">{labels[kind]}</span>
@@ -1773,6 +1949,43 @@ export function ServiceEditor() {
               }}
             >
               <Settings2 size={13} />
+            </button>
+          ) : null}
+          {canEdit ? (
+            <button
+              type="button"
+              className="tiny-button section-add"
+              title={
+                kind === 'countdown'
+                  ? 'Choose the countdown video'
+                  : kind === 'service'
+                    ? 'Add an item to the service'
+                    : `Add to the ${labels[kind]}`
+              }
+              aria-label={`Add to ${labels[kind]}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (kind === 'countdown') {
+                  setPicker('countdown');
+                } else if (kind === 'service') {
+                  setAddSection('service');
+                  setAddOpen(true);
+                } else {
+                  const loop = kind;
+                  openContextMenu(event, () => [
+                    { label: 'Picture or video…', onSelect: () => setPicker(loop === 'pre' ? 'loop-pre' : 'loop-post') },
+                    {
+                      label: 'Slides, song or other item…',
+                      onSelect: () => {
+                        setAddSection(loop);
+                        setAddOpen(true);
+                      },
+                    },
+                  ]);
+                }
+              }}
+            >
+              <Plus size={13} />
             </button>
           ) : null}
           {kind !== 'service' ? sectionToggle(enabled, setEnabled, labels[kind]) : null}
@@ -2187,8 +2400,8 @@ export function ServiceEditor() {
           checked: item.section === value,
           onSelect: () => {
             if (item.section === value) return;
-            if (isCurrent) updateItemFields({ section: value });
-            else void patchItem(item, { section: value });
+            // To the end of that section, as one undo step (the keyboard way to do drag and drop).
+            void placeItem(item.id, value, null);
           },
         })),
       },
@@ -2407,6 +2620,11 @@ export function ServiceEditor() {
   }
   function handlePickedMedia(item: Media) {
     if (!picker) return;
+    if (picker === 'loop-pre' || picker === 'loop-post') {
+      void addMediaToSection(item, picker === 'loop-pre' ? 'pre' : 'post');
+      setPicker(null);
+      return;
+    }
     if (picker === 'countdown') {
       const seconds = item.duration > 0 ? Math.round(item.duration) : sections.countdown.seconds;
       saveSections({ ...sections, countdown: { ...sections.countdown, enabled: true, mediaId: item.id, seconds } });
@@ -4037,7 +4255,11 @@ export function ServiceEditor() {
       <AddItemDialog
         open={addOpen}
         serviceId={service.id}
-        onClose={() => setAddOpen(false)}
+        section={addSection}
+        onClose={() => {
+          setAddOpen(false);
+          setAddSection('service');
+        }}
         onAdded={(item, updatedService) => {
           // Keep text-view edits on the item being left, and save it before switching.
           commitPendingText();
@@ -4087,9 +4309,25 @@ export function ServiceEditor() {
       <MediaPicker
         open={Boolean(picker)}
         media={media}
-        filter={picker === 'countdown' ? 'video' : picker === 'background' || picker === 'item-background' ? 'any' : 'image'}
-        title={picker === 'item-background' ? 'Choose a background for this whole item' : picker === 'background' ? 'Choose a background' : 'Choose an image'}
-        showBuiltIns={picker === 'background' || picker === 'item-background'}
+        filter={
+          picker === 'countdown'
+            ? 'video'
+            : picker === 'background' || picker === 'item-background' || picker === 'loop-pre' || picker === 'loop-post'
+              ? 'any'
+              : 'image'
+        }
+        title={
+          picker === 'item-background'
+            ? 'Choose a background for this whole item'
+            : picker === 'background'
+              ? 'Choose a background'
+              : picker === 'loop-pre' || picker === 'loop-post'
+                ? `Add a picture or video to the ${picker === 'loop-pre' ? 'Pre-Service' : 'Post-Service'} loop`
+                : picker === 'countdown'
+                  ? 'Choose the countdown video'
+                  : 'Choose an image'
+        }
+        showBuiltIns={picker === 'background' || picker === 'item-background' || picker === 'loop-pre' || picker === 'loop-post'}
         onSelect={handlePickedMedia}
         onClose={() => setPicker(null)}
       />

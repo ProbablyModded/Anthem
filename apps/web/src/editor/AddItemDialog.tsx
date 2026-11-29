@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Film, FileText, Loader2, Music2, Search, Sparkles, Video } from 'lucide-react';
-import type { BiblePassage, BibleTranslation, Media, Service, ServiceItem, Song } from '@anthem/shared';
+import type { BiblePassage, BibleTranslation, Media, Service, ServiceItem, ServiceSection, Song } from '@anthem/shared';
 import { getBuiltInStyleState, getThemes } from '@anthem/shared';
 import { api, mediaThumbUrl } from '../api';
 import { Field, Modal, Spinner, useToast } from '../components/ui';
@@ -10,11 +10,14 @@ type Tab = 'blank' | 'song' | 'scripture' | 'media' | 'note';
 export function AddItemDialog({
   open,
   serviceId,
+  section = 'service',
   onClose,
   onAdded,
 }: {
   open: boolean;
   serviceId: string;
+  /** The service section new items go into (the + on a section card). */
+  section?: ServiceSection;
   onClose: () => void;
   onAdded: (item: ServiceItem, service: Service) => void;
 }) {
@@ -91,7 +94,7 @@ export function AddItemDialog({
   const add = async () => {
     setBusy(true);
     try {
-      const body: Record<string, unknown> = { type: tab === 'note' ? 'note' : 'slides', themeId };
+      const body: Record<string, unknown> = { type: tab === 'note' ? 'note' : 'slides', themeId, section };
       if (tab === 'blank') {
         body.type = 'slides';
         body.title = title;
@@ -204,7 +207,7 @@ export function AddItemDialog({
   return (
     <Modal
       open={open}
-      title="Add to service"
+      title={section === 'service' ? 'Add to service' : `Add to ${({ pre: 'Pre-Service Loop', warmup: 'Pre-Service Countdown', post: 'Post-Service Loop' } as const)[section]}`}
       onClose={onClose}
       wide
       footer={
