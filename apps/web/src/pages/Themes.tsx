@@ -10,6 +10,7 @@ import {
   defaultStyleText,
   LABEL_CORNERS,
   mergeLyricFlow,
+  resolveLyricFlowAlign,
 } from '@anthem/shared';
 import { LyricFlowView, SlideView } from '@anthem/renderer';
 import { api, mediaFileUrl, mediaThumbUrl, withBuiltInBackgrounds } from '../api';
@@ -497,7 +498,10 @@ function LyricFlowPreview({ draft }: { draft: SlideStyle }) {
     const timer = window.setInterval(() => setCurrent((value) => (value + 1) % PREVIEW_LYRICS.length), 2200);
     return () => window.clearInterval(timer);
   }, []);
-  const settings = useMemo(() => mergeLyricFlow(draft.lyricFlow), [draft.lyricFlow]);
+  const settings = useMemo(
+    () => resolveLyricFlowAlign(mergeLyricFlow(draft.lyricFlow), draft.text.verticalAlign),
+    [draft.lyricFlow, draft.text.verticalAlign],
+  );
   return (
     <LyricFlowView
       blocks={PREVIEW_LYRICS}

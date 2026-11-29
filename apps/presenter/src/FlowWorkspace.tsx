@@ -790,6 +790,7 @@ function LyricFlowControls({
         <label>
           Vertical
           <select value={settings.verticalAlign} onChange={(event) => onChange({ verticalAlign: event.target.value as LyricFlowSettings['verticalAlign'] })}>
+            <option value="follow">Follow slide</option>
             <option value="top">Top</option>
             <option value="middle">Middle</option>
             <option value="bottom">Bottom</option>

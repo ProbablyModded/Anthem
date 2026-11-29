@@ -29,7 +29,8 @@ export interface LyricFlowSettings {
   duration: number;
   easing: LyricFlowEasing;
   horizontalAlign: 'left' | 'center' | 'right';
-  verticalAlign: 'top' | 'middle' | 'bottom';
+  /** follow: the same as the slide's main text box (top, middle or bottom). */
+  verticalAlign: 'follow' | 'top' | 'middle' | 'bottom';
 }
 
 export const DEFAULT_LYRIC_FLOW: LyricFlowSettings = {
@@ -43,7 +44,7 @@ export const DEFAULT_LYRIC_FLOW: LyricFlowSettings = {
   duration: 500,
   easing: 'ease-in-out',
   horizontalAlign: 'center',
-  verticalAlign: 'middle',
+  verticalAlign: 'follow',
 };
 
 const HEX_OR_EMPTY = /^(#[0-9a-f]{3,8})?$/i;
@@ -69,7 +70,10 @@ export function sanitizeLyricFlow(value: unknown, base: LyricFlowSettings = DEFA
     duration: Math.round(clamp(raw.duration, 0, 3000, base.duration)),
     easing: raw.easing === 'ease-out' || raw.easing === 'ease-in' || raw.easing === 'linear' || raw.easing === 'ease-in-out' ? raw.easing : base.easing,
     horizontalAlign: raw.horizontalAlign === 'left' || raw.horizontalAlign === 'right' || raw.horizontalAlign === 'center' ? raw.horizontalAlign : base.horizontalAlign,
-    verticalAlign: raw.verticalAlign === 'top' || raw.verticalAlign === 'bottom' || raw.verticalAlign === 'middle' ? raw.verticalAlign : base.verticalAlign,
+    verticalAlign:
+      raw.verticalAlign === 'top' || raw.verticalAlign === 'bottom' || raw.verticalAlign === 'middle' || raw.verticalAlign === 'follow'
+        ? raw.verticalAlign
+        : base.verticalAlign,
   };
 }
 
@@ -149,4 +153,21 @@ export function lyricFlowEasing(easing: LyricFlowEasing): string {
 export function lyricFlowText(slide: Slide): string {
   // The largest text box that isn't the section label: the lyrics themselves.
   return mainTextElement(slide)?.text ?? '';
+}
+
+/**
+ * "Follow slide": take the vertical alignment of the slide's main text box, so a top-aligned lyric
+ * slide flows from the top and a bottom-aligned one from the bottom. Other settings pass through.
+ */
+export function resolveLyricFlowAlign(
+  settings: LyricFlowSettings,
+  slideAlign: 'top' | 'middle' | 'bottom' | null | undefined,
+): LyricFlowSettings {
+  if (settings.verticalAlign !== 'follow') return settings;
+  return { ...settings, verticalAlign: slideAlign ?? 'middle' };
+}
+
+/** The vertical alignment of a slide's main text box (what "Follow slide" uses). */
+export function slideTextAlign(slide: Slide | null | undefined): 'top' | 'middle' | 'bottom' | null {
+  return (slide ? mainTextElement(slide)?.verticalAlign : null) ?? null;
 }

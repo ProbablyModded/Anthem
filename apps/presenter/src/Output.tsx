@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { MediaKind, PresentationState, ScreenAspect, ScreenFit, Slide } from '@anthem/shared';
-import { aspectRatioOf, containBox, isScreenAspect, isScreenFit, lyricFlowText, mainTextElement, mergeLyricFlow, resolveTemplateVariables, slideText } from '@anthem/shared';
+import { aspectRatioOf, containBox, isScreenAspect, isScreenFit, lyricFlowText, mainTextElement, mergeLyricFlow, resolveLyricFlowAlign, resolveTemplateVariables, slideText, slideTextAlign } from '@anthem/shared';
 import { LyricFlowView, MediaPlaybackProvider, SlideBackgroundView, SlideView, type LyricFlowBlock } from '@anthem/renderer';
 import { FontFaceStyles } from './FontFaceStyles';
 import { LyricScroll, type LyricBlock } from './LyricScroll';
@@ -317,7 +317,7 @@ export function OutputView() {
     return {
       blocks,
       current,
-      settings: mergeLyricFlow(layout?.lyricFlow, currentSlide.slide.lyricFlow),
+      settings: resolveLyricFlowAlign(mergeLyricFlow(layout?.lyricFlow, currentSlide.slide.lyricFlow), slideTextAlign(currentSlide.slide)),
       fontFamily: textElement?.fontFamily,
       fontWeight: textElement?.fontWeight,
       color: textElement?.color,

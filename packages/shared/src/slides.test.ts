@@ -332,3 +332,24 @@ describe('service sections', () => {
     assert.equal(start.getMinutes(), 25);
   });
 });
+
+describe('Lyric Flow follows the slide alignment', () => {
+  it('defaults to Follow slide and anchors the pair like the text box', async () => {
+    const { lyricFlowLayout, DEFAULT_LYRIC_FLOW, LYRIC_FLOW_AREA, resolveLyricFlowAlign, slideTextAlign } = await import('./lyricFlow.js');
+    const { createSlide, createTextElement } = await import('./defaults.js');
+    assert.equal(DEFAULT_LYRIC_FLOW.verticalAlign, 'follow');
+    const slide = (verticalAlign: 'top' | 'middle' | 'bottom') =>
+      createSlide('midnight', { elements: [createTextElement({ text: 'Lyric', verticalAlign, width: 1600, height: 600 })] });
+    const heights = [200, 200, 200];
+    const topOf = (align: 'top' | 'middle' | 'bottom') =>
+      lyricFlowLayout(heights, 0, resolveLyricFlowAlign(DEFAULT_LYRIC_FLOW, slideTextAlign(slide(align)))).get(0)!.y;
+    assert.equal(topOf('top'), LYRIC_FLOW_AREA.y);
+    assert.ok(topOf('middle') > topOf('top'));
+    assert.ok(topOf('bottom') > topOf('middle'));
+    // An explicit setting still wins over the slide.
+    const forced = resolveLyricFlowAlign({ ...DEFAULT_LYRIC_FLOW, verticalAlign: 'top' }, 'bottom');
+    assert.equal(forced.verticalAlign, 'top');
+    // No text box: middle.
+    assert.equal(resolveLyricFlowAlign(DEFAULT_LYRIC_FLOW, null).verticalAlign, 'middle');
+  });
+});
