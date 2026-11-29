@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Circle } from 'lucide-react';
 import type { PresentationState } from '@anthem/shared';
-import { lyricFlowText, mergeLyricFlow, resolveTemplateVariables, slideText } from '@anthem/shared';
+import { aspectRatioOf, containBox, isScreenAspect, lyricFlowText, mergeLyricFlow, resolveTemplateVariables, slideText } from '@anthem/shared';
 import { LyricFlowView } from '@anthem/renderer';
 import { LyricScroll } from './LyricScroll';
 
@@ -32,7 +32,26 @@ export function StageView() {
     );
   }
 
-  return <StageDisplay state={state} now={now} />;
+  return <StageFrame><StageDisplay state={state} now={now} /></StageFrame>;
+}
+
+/** A confidence monitor set to another shape (Screens panel) draws the stage layout in a box of that shape. */
+function StageFrame({ children }: { children: ReactNode }) {
+  const aspectParam = new URLSearchParams(window.location.search).get('aspect');
+  const aspect = isScreenAspect(aspectParam) ? aspectParam : 'auto';
+  const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  useEffect(() => {
+    const onResize = () => setViewport({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  if (aspect === 'auto') return <>{children}</>;
+  const box = containBox(viewport.width, viewport.height, aspectRatioOf(aspect, viewport.width, viewport.height));
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: '#000' }}>
+      <div style={{ position: 'absolute', left: box.left, top: box.top, width: box.width, height: box.height, overflow: 'hidden' }}>{children}</div>
+    </div>
+  );
 }
 
 export function StageDisplay({ state, now }: { state: PresentationState; now: Date }) {
@@ -107,6 +126,7 @@ export function StageDisplay({ state, now }: { state: PresentationState; now: Da
               current={state.index}
               settings={mergeLyricFlow(state.layout?.lyricFlow, state.slides[state.index]?.slide.lyricFlow, { currentColor: '', upcomingColor: '' })}
               color="#ffffff"
+              fit="smart"
             />
           ) : (
             <LyricScroll

@@ -20,6 +20,7 @@ import {
   Bell,
   LogOut,
   Monitor,
+  MonitorCog,
   MonitorPlay,
   Pause,
   Pencil,
@@ -71,13 +72,20 @@ import {
   formatClockDuration,
   BUILT_IN_BACKGROUNDS,
   slideText,
+  describeDisplay,
+  parseScreenSetup,
+  rolesFromIds,
+  resolveScreenSetup,
+  sameScreenSetup,
+  saveScreenSetup,
 } from '@anthem/shared';
-import type { ThemeOverrides } from '@anthem/shared';
+import type { SavedScreenSetup, ScreenAspect, ScreenFit, ScreenSetupIds, ThemeOverrides } from '@anthem/shared';
 import { SlideView, rememberBackground, type BackgroundChoice } from '@anthem/renderer';
 import QRCode from 'qrcode';
 import { formatDate } from './format';
 import { FlowWorkspace } from './FlowWorkspace';
 import { AudiencePanel } from './AudiencePanel';
+import { ScreensPanel, numberDisplays, roleLabel } from './ScreensPanel';
 import { FontFaceStyles } from './FontFaceStyles';
 import { ApiError, getMe, getServices, login, normalizeServer, serverRequest, spotifyNowPlaying, spotifySectionResume, spotifySectionStart, spotifySectionStop, uploadAudio } from './api';
 import { ArrangementPanel } from './ArrangementPanel';
@@ -109,6 +117,8 @@ const DEFAULT_OUTPUT_PROFILE: OutputProfile = {
   warpBottomRightY: 0,
   warpBottomLeftX: 0,
   warpBottomLeftY: 0,
+  aspect: 'auto',
+  fit: 'smart',
 };
 
 const MIDI_ACTIONS: Array<[string, string]> = [
@@ -293,6 +303,29 @@ export function Control() {
   const [qrImages, setQrImages] = useState<{ stage: string; remote: string } | null>(null);
   const [outputsOpen, setOutputsOpen] = useState(false);
   const [stageOpen, setStageOpen] = useState(false);
+  /** The screen the operator (control) window belongs on; found again on launch and after hot-plug. */
+  const [controlDisplayId, setControlDisplayId] = useState<number | null>(null);
+  const [screensOpen, setScreensOpen] = useState(false);
+  const screenIds: ScreenSetupIds = {
+    controlId: controlDisplayId,
+    outputIds,
+    cleanIds: cleanOutputIds,
+    stageId,
+    previewId: previewMonitorId,
+  };
+  // refreshDisplays runs from long-lived listeners, so it reads the current setup from here.
+  const screenRef = useRef({ ids: screenIds, profiles: outputProfiles, soundOutputId, stageOpen, previewWindowOpen });
+  screenRef.current = { ids: screenIds, profiles: outputProfiles, soundOutputId, stageOpen, previewWindowOpen };
+  const screensReadyRef = useRef(false);
+  // Remember changes made outside the Screens panel too (the outputs list, stage and preview pickers).
+  useEffect(() => {
+    if (!screensReadyRef.current || displays.length === 0) return;
+    const previous = readScreenSetup() ?? legacyScreenSetup(screenRef.current.ids, displays);
+    const next = saveScreenSetup(screenRef.current.ids, displays, previous);
+    // The Control screen is chosen in the Screens panel; a stand-in used while it is unplugged isn't saved.
+    next.control = previous.control ?? next.control;
+    writeScreenSetup(next);
+  }, [outputIds, cleanOutputIds, stageId, previewMonitorId, displays]);
   const [busyService, setBusyService] = useState<string | null>(null);
   const [progress, setProgress] = useState<SyncProgress | null>(null);
   const [error, setError] = useState('');
@@ -418,10 +451,14 @@ export function Control() {
       setStageOpen(value.stage);
     });
     const offDisplays = api.onDisplaysChanged(() => void refreshDisplays());
+    const offControlMoved = api.onControlMoved?.(() =>
+      flash('A screen was unplugged, so the control window moved to a free screen.'),
+    );
     return () => {
       offSync();
       offState();
       offDisplays();
+      offControlMoved?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1420,47 +1457,168 @@ export function Control() {
       return;
     }
     setDisplays(list);
-    const descriptors = readDisplayDescriptors();
-    const remap = (id: number) => remapDisplayId(id, list, descriptors);
-    const changed = new Map<number, number>();
-    for (const id of [...outputIds, ...cleanOutputIds, ...(stageId !== null ? [stageId] : []), ...(soundOutputId !== null ? [soundOutputId] : [])]) {
-      const mapped = remap(id);
-      if (mapped !== id) changed.set(id, mapped);
+    const now = screenRef.current;
+    const first = !screensReadyRef.current;
+    screensReadyRef.current = true;
+    const stored = readScreenSetup();
+    const saved = stored ?? legacyScreenSetup(now.ids, list);
+    const renumbered = new Map<number, number>();
+    const resolved = resolveScreenSetup(saved, list, renumbered);
+    if (!sameScreenSetup(resolved, now.ids)) {
+      const swap = (id: number) => renumbered.get(id) ?? id;
+      const profiles: Record<string, OutputProfile> = {};
+      for (const [key, value] of Object.entries(now.profiles)) profiles[String(swap(Number(key)))] = value;
+      const sound = now.soundOutputId !== null ? swap(now.soundOutputId) : null;
+      commitScreenIds(resolved, { profiles, sound });
+      if (renumbered.size > 0) flash('Windows renumbered the screens; your screen setup was matched by name and size.');
+      // Windows waiting for a screen that came back under a new id are opened there.
+      if (!first) await restoreScreenWindows(now.ids, resolved, profiles, sound);
     }
-    if (changed.size > 0) {
-      const swap = (id: number) => changed.get(id) ?? id;
-      const nextOutputs = outputIds.map(swap);
-      const nextClean = cleanOutputIds.map(swap);
-      const nextProfiles: Record<string, OutputProfile> = {};
-      for (const [key, value] of Object.entries(outputProfiles)) nextProfiles[String(swap(Number(key)))] = value;
-      setOutputIds(nextOutputs);
-      setCleanOutputIds(nextClean);
-      setOutputProfiles(nextProfiles);
-      localStorage.setItem('anthem.presenter.outputs', JSON.stringify(nextOutputs));
-      localStorage.setItem('anthem.presenter.cleanOutputs', JSON.stringify(nextClean));
-      localStorage.setItem('anthem.presenter.outputProfiles', JSON.stringify(nextProfiles));
-      if (stageId !== null) {
-        setStageId(swap(stageId));
-        localStorage.setItem('anthem.presenter.stage', String(swap(stageId)));
+    if (first) {
+      if (stored && resolved.controlId !== null) {
+        const target = list.find((display) => display.id === resolved.controlId);
+        if (target && !target.control && api.moveControlWindow) {
+          await api.moveControlWindow(target.id);
+          void api.getDisplays().then(setDisplays).catch(() => undefined);
+        }
       }
-      if (soundOutputId !== null) {
-        setSoundOutputId(swap(soundOutputId));
-        localStorage.setItem('anthem.presenter.soundOutput', String(swap(soundOutputId)));
+      if (list.length > 1 && !localStorage.getItem('anthem.presenter.screensOffered')) {
+        localStorage.setItem('anthem.presenter.screensOffered', '1');
+        setScreensOpen(true);
       }
-      flash('Displays were renumbered by Windows; your projector setup was matched by name.');
     }
-    // Remember what each display looks like so it can be found again.
-    const nextDescriptors = { ...descriptors };
-    for (const display of list) {
-      nextDescriptors[String(display.id)] = {
-        label: display.label,
-        width: display.width,
-        height: display.height,
-        x: display.x,
-        y: display.y,
-      };
+  }
+
+  /** Put a screen setup into state (and the older per-role keys). */
+  function commitScreenIds(
+    ids: ScreenSetupIds,
+    extra: { profiles?: Record<string, OutputProfile>; sound?: number | null } = {},
+  ) {
+    setControlDisplayId(ids.controlId);
+    setOutputIds(ids.outputIds);
+    setCleanOutputIds(ids.cleanIds);
+    setStageId(ids.stageId);
+    setPreviewMonitorId(ids.previewId);
+    localStorage.setItem('anthem.presenter.outputs', JSON.stringify(ids.outputIds));
+    localStorage.setItem('anthem.presenter.cleanOutputs', JSON.stringify(ids.cleanIds));
+    if (ids.stageId !== null) localStorage.setItem('anthem.presenter.stage', String(ids.stageId));
+    else localStorage.removeItem('anthem.presenter.stage');
+    if (ids.previewId !== null) localStorage.setItem('anthem.presenter.previewMonitor', String(ids.previewId));
+    else localStorage.removeItem('anthem.presenter.previewMonitor');
+    if (extra.profiles) {
+      setOutputProfiles(extra.profiles);
+      localStorage.setItem('anthem.presenter.outputProfiles', JSON.stringify(extra.profiles));
     }
-    localStorage.setItem('anthem.presenter.displayDescriptors', JSON.stringify(nextDescriptors));
+    if (extra.sound !== undefined) {
+      setSoundOutputId(extra.sound);
+      if (extra.sound !== null) localStorage.setItem('anthem.presenter.soundOutput', String(extra.sound));
+    }
+  }
+
+  /** After a screen returns under a new id, reopen the windows that were waiting for it. */
+  async function restoreScreenWindows(
+    previous: ScreenSetupIds,
+    next: ScreenSetupIds,
+    profiles: Record<string, OutputProfile>,
+    sound: number | null,
+  ) {
+    let status: Awaited<ReturnType<typeof api.getPresenterStatus>>;
+    try {
+      status = await api.getPresenterStatus();
+    } catch {
+      return;
+    }
+    const sameList = (a: number[], b: number[]) => [...a].sort().join(',') === [...b].sort().join(',');
+    try {
+      if ((status.wantedOutputs?.length ?? 0) > 0 && !sameList(previous.outputIds, next.outputIds)) {
+        const count = await api.openOutputs(next.outputIds, next.cleanIds, profiles, sound);
+        setOutputsOpen(count > 0);
+      }
+      if (status.wantedStage != null && next.stageId !== null && next.stageId !== previous.stageId) {
+        await api.openStage(next.stageId, { aspect: profiles[String(next.stageId)]?.aspect ?? 'auto' });
+      }
+      if (status.wantedPreview != null && next.previewId !== null && next.previewId !== previous.previewId) {
+        await api.openPreview(next.previewId);
+        setPreviewWindowOpen(true);
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not restore a screen.');
+    }
+  }
+
+  /** The Screens panel: apply a new setup right away and remember it. */
+  async function applyScreenSetup(next: ScreenSetupIds) {
+    const previous = screenRef.current.ids;
+    commitScreenIds(next);
+    writeScreenSetup(saveScreenSetup(next, displays, readScreenSetup()));
+    if (!api) return;
+    const connected = new Set(displays.map((display) => display.id));
+    try {
+      // The operator window moves first, so an audience window never opens on top of it.
+      if (next.controlId !== null && connected.has(next.controlId) && api.moveControlWindow) {
+        await api.moveControlWindow(next.controlId);
+      }
+      const outputs = next.outputIds.filter((id) => connected.has(id));
+      if (outputs.length > 0) {
+        const count = await api.openOutputs(next.outputIds, next.cleanIds, outputProfiles, soundOutputId);
+        setOutputsOpen(count > 0);
+      } else if (outputsOpen || previous.outputIds.length > 0) {
+        await api.closeOutputs();
+        setOutputsOpen(false);
+      }
+      if (next.stageId !== null && connected.has(next.stageId)) {
+        if (next.stageId !== previous.stageId || !screenRef.current.stageOpen) {
+          await api.openStage(next.stageId, { aspect: outputProfiles[String(next.stageId)]?.aspect ?? 'auto' });
+          setStageOpen(true);
+        }
+      } else if (previous.stageId !== null) {
+        await api.closeStage();
+        setStageOpen(false);
+      }
+      if (next.previewId !== null && connected.has(next.previewId)) {
+        if (next.previewId !== previous.previewId || !screenRef.current.previewWindowOpen) {
+          await api.openPreview(next.previewId);
+          setPreviewWindowOpen(true);
+        }
+      } else if (previous.previewId !== null && screenRef.current.previewWindowOpen) {
+        await api.closePreview();
+        setPreviewWindowOpen(false);
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not apply the screen setup.');
+    }
+    void api.getDisplays().then(setDisplays).catch(() => undefined);
+  }
+
+  /** Aspect ratio / fit of one screen: remembered with its output profile and applied right away. */
+  async function updateScreenShape(displayId: number, patch: { aspect?: ScreenAspect; fit?: ScreenFit }) {
+    const key = String(displayId);
+    const next = { ...outputProfiles, [key]: { ...(outputProfiles[key] ?? DEFAULT_OUTPUT_PROFILE), ...patch } };
+    setOutputProfiles(next);
+    localStorage.setItem('anthem.presenter.outputProfiles', JSON.stringify(next));
+    if (!api) return;
+    try {
+      // Only the window on this screen is rebuilt; the others stay on air.
+      if (outputsOpen && outputIds.includes(displayId)) {
+        const count = await api.openOutputs(outputIds, cleanOutputIds, next, soundOutputId);
+        setOutputsOpen(count > 0);
+      }
+      if (stageOpen && stageId === displayId) await api.openStage(displayId, { aspect: next[key].aspect ?? 'auto' });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not apply the screen shape.');
+    }
+  }
+
+  function identifyScreens() {
+    if (!api?.identifyDisplays) return;
+    const roles = rolesFromIds(screenRef.current.ids, displays);
+    void api.identifyDisplays(
+      numberDisplays(displays).map(({ display, number }) => ({
+        id: display.id,
+        number,
+        caption: `${display.label} · ${roleLabel(roles[display.id] ?? 'none')}`,
+      })),
+    );
   }
 
   /**
@@ -2614,7 +2772,7 @@ export function Control() {
 
   async function openStage() {
     try {
-      await api.openStage(stageId);
+      await api.openStage(stageId, { aspect: stageId !== null ? outputProfiles[String(stageId)]?.aspect ?? 'auto' : 'auto' });
       setStageOpen(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not open the stage display.');
@@ -2806,6 +2964,9 @@ export function Control() {
                 onClick={togglePreview}
               >
                 <Monitor size={16} />
+              </button>
+              <button type="button" className="top-icon-button" title="Screens: choose what each screen is for" onClick={() => setScreensOpen(true)}>
+                <MonitorCog size={16} />
               </button>
               <button type="button" className="top-icon-button" title="Presenter settings" onClick={() => setSettingsOpen(true)}>
                 <SlidersHorizontal size={16} />
@@ -3341,6 +3502,9 @@ export function Control() {
           <div className="setup-section">
             <div className="side-title">Screens</div>
             <p className="setup-hint">Choose every display that should show the audience output. Select two for mirrored projectors.</p>
+            <button type="button" className="p-button screens-open-button" onClick={() => setScreensOpen(true)}>
+              <MonitorCog size={14} /> Set up screens…
+            </button>
             <div className="display-list">
               {displays.length === 0 ? <p className="side-empty">No displays detected.</p> : null}
               {displays.map((display) => (
@@ -3352,7 +3516,7 @@ export function Control() {
                   />
                   <span className="display-icon"><Monitor size={15} /></span>
                   <span>
-                    <strong>{display.label}{display.primary ? ' · control' : ''}</strong>
+                    <strong>{display.label}{display.control ? ' · control' : ''}</strong>
                     <em>{display.width}×{display.height}</em>
                   </span>
                   {outputIds.includes(display.id) ? (
@@ -4213,6 +4377,26 @@ export function Control() {
         </div>
       ) : null}
 
+      {screensOpen ? (
+        <ScreensPanel
+          displays={displays}
+          ids={screenIds}
+          onApply={(next) => void applyScreenSetup(next)}
+          onIdentify={identifyScreens}
+          onClose={() => setScreensOpen(false)}
+          stageUrl={webUrls?.stageUrl ?? null}
+          remoteUrl={webUrls?.remoteUrl ?? null}
+          shapes={outputProfiles}
+          onShapeChange={(displayId, patch) => void updateScreenShape(displayId, patch)}
+          onCopy={(text, what) => {
+            void navigator.clipboard.writeText(text).then(
+              () => flash(`${what} copied.`),
+              () => setError('Could not copy to the clipboard.'),
+            );
+          }}
+        />
+      ) : null}
+
       {profileDisplayId !== null ? (
         <div className="quick-backdrop" onMouseDown={() => setProfileDisplayId(null)}>
           <div className="quick-modal profile-modal" onMouseDown={(event) => event.stopPropagation()}>
@@ -4532,20 +4716,44 @@ function readDisplayDescriptors(): Record<string, DisplayDescriptor> {
 }
 
 /**
- * Windows can renumber displays after a reboot or driver update. Map a saved
- * display ID that no longer exists to the connected display with the same
- * name and resolution (or, failing that, the same position).
+ * The remembered screen setup (which screen is Control, main output, confidence monitor, …), keyed by
+ * display id with enough description to find each screen again when Windows renumbers it.
  */
-function remapDisplayId(id: number, displays: DisplayInfo[], descriptors: Record<string, DisplayDescriptor>): number {
-  if (displays.some((display) => display.id === id)) return id;
-  const saved = descriptors[String(id)];
-  if (!saved) return id;
-  const byName = displays.find(
-    (display) => display.label === saved.label && display.width === saved.width && display.height === saved.height,
-  );
-  if (byName) return byName.id;
-  const byPosition = displays.find((display) => display.x === saved.x && display.y === saved.y);
-  return byPosition ? byPosition.id : id;
+function readScreenSetup(): SavedScreenSetup | null {
+  try {
+    const raw = localStorage.getItem('anthem.presenter.screenSetup');
+    return raw ? parseScreenSetup(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeScreenSetup(setup: SavedScreenSetup) {
+  try {
+    localStorage.setItem('anthem.presenter.screenSetup', JSON.stringify(setup));
+  } catch {
+    // Not remembered.
+  }
+}
+
+/** Before the Screens panel existed: build the setup from the older per-role keys. */
+function legacyScreenSetup(ids: ScreenSetupIds, displays: DisplayInfo[]): SavedScreenSetup {
+  const descriptors = readDisplayDescriptors();
+  const control = displays.find((display) => display.control) ?? displays.find((display) => display.primary) ?? null;
+  const setup = saveScreenSetup({ ...ids, controlId: control ? control.id : null }, displays, null);
+  // Screens that are not connected right now are described by what was remembered about them.
+  const describe = (id: number) => {
+    const saved = descriptors[String(id)];
+    return saved ? { id, ...saved } : { id, label: '', width: 0, height: 0, x: 0, y: 0 };
+  };
+  const connected = new Set(displays.map((display) => display.id));
+  const missing = (list: number[]) => list.filter((id) => !connected.has(id)).map(describe);
+  setup.main.push(...missing(ids.outputIds.filter((id) => !ids.cleanIds.includes(id))));
+  setup.clean.push(...missing(ids.cleanIds.filter((id) => ids.outputIds.includes(id))));
+  if (ids.stageId !== null && !connected.has(ids.stageId)) setup.stage = describe(ids.stageId);
+  if (ids.previewId !== null && !connected.has(ids.previewId)) setup.preview = describe(ids.previewId);
+  if (control) setup.control = describeDisplay(control);
+  return setup;
 }
 
 function readOutputIds(): number[] {

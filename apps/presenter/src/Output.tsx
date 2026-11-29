@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { MediaKind, PresentationState, Slide } from '@anthem/shared';
-import { lyricFlowText, mainTextElement, mergeLyricFlow, resolveTemplateVariables, slideText } from '@anthem/shared';
+import type { MediaKind, PresentationState, ScreenAspect, ScreenFit, Slide } from '@anthem/shared';
+import { aspectRatioOf, containBox, isScreenAspect, isScreenFit, lyricFlowText, mainTextElement, mergeLyricFlow, resolveTemplateVariables, slideText } from '@anthem/shared';
 import { LyricFlowView, MediaPlaybackProvider, SlideBackgroundView, SlideView, type LyricFlowBlock } from '@anthem/renderer';
 import { FontFaceStyles } from './FontFaceStyles';
 import { LyricScroll, type LyricBlock } from './LyricScroll';
@@ -29,6 +29,8 @@ interface OutputProfile {
   warpBottomRightY: number;
   warpBottomLeftX: number;
   warpBottomLeftY: number;
+  aspect: ScreenAspect;
+  fit: ScreenFit;
 }
 
 const DEFAULT_PROFILE: OutputProfile = {
@@ -55,6 +57,8 @@ const DEFAULT_PROFILE: OutputProfile = {
   warpBottomRightY: 0,
   warpBottomLeftX: 0,
   warpBottomLeftY: 0,
+  aspect: 'auto',
+  fit: 'smart',
 };
 
 function readProfile(params: URLSearchParams): OutputProfile {
@@ -91,6 +95,8 @@ function readProfile(params: URLSearchParams): OutputProfile {
     warpBottomRightY: numeric('warpBottomRightY', 0),
     warpBottomLeftX: numeric('warpBottomLeftX', 0),
     warpBottomLeftY: numeric('warpBottomLeftY', 0),
+    aspect: isScreenAspect(parsed.aspect) ? parsed.aspect : 'auto',
+    fit: isScreenFit(parsed.fit) ? parsed.fit : 'smart',
   };
 }
 
@@ -167,6 +173,33 @@ export function OutputView() {
     .filter(Boolean)
     .join(' ');
   const outputStyle = { ...profileStyle, filter: filter || undefined };
+  // The screen's shape: Auto is the window itself; a chosen ratio is the largest box of that shape.
+  // Letterbox draws the 16:9 slide inside it with bars; Smart and Stretch fill it.
+  const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  useEffect(() => {
+    const onResize = () => setViewport({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const screenBox = containBox(viewport.width, viewport.height, aspectRatioOf(profile.aspect, viewport.width, viewport.height));
+  const slideBox =
+    profile.fit === 'letterbox'
+      ? (() => {
+          const inner = containBox(screenBox.width, screenBox.height, 16 / 9);
+          return { ...inner, left: screenBox.left + inner.left, top: screenBox.top + inner.top };
+        })()
+      : screenBox;
+  const slideFit = profile.fit === 'letterbox' ? 'contain' : profile.fit;
+  const canvasStyle = {
+    position: 'absolute' as const,
+    left: slideBox.left,
+    top: slideBox.top,
+    width: slideBox.width,
+    height: slideBox.height,
+    overflow: 'hidden',
+    // Makes this box the frame for the fixed-position layers inside it (logo, lower third, ticker…).
+    transform: 'translateZ(0)',
+  };
 
   useEffect(() => {
     if (embedded) {
@@ -332,6 +365,7 @@ export function OutputView() {
       ) : null}
       <FontFaceStyles faces={state?.fontFaces} />
       <div className="output-profile" style={outputStyle}>
+        <div className="output-canvas" style={canvasStyle}>
         {slide ? (
           <>
             {/* Keyed on the effective background only: an inherited (carried-over) background,
@@ -361,6 +395,7 @@ export function OutputView() {
                   fontWeight={lyricFlow.fontWeight}
                   color={lyricFlow.color}
                   style={{ zIndex: 10 }}
+                  fit={slideFit}
                 />
               )
             ) : lyricScroll ? (
@@ -393,6 +428,7 @@ export function OutputView() {
                     layout={layout}
                     background="transparent"
                     renderBackground={false}
+                    fit={slideFit}
                     animate
                   />
                 </div>
@@ -428,6 +464,7 @@ export function OutputView() {
         ) : (
           <div className="output-black" />
         )}
+        </div>
         {profile.tintOpacity > 0 ? (
           <div
             className="output-tint"

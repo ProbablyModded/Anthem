@@ -9,12 +9,15 @@ function subscribe(channel, callback) {
 contextBridge.exposeInMainWorld('anthem', {
   isElectron: true,
   getDisplays: () => ipcRenderer.invoke('get-displays'),
+  moveControlWindow: (displayId) => ipcRenderer.invoke('move-control-window', displayId),
+  identifyDisplays: (entries) => ipcRenderer.invoke('identify-displays', entries),
+  onControlMoved: (callback) => subscribe('control-moved', callback),
   sendOsc: (target) => ipcRenderer.invoke('send-osc', target),
   // Saved sign-in (encrypted by the OS in the main process).
   getStoredSession: () => ipcRenderer.invoke('session-get'),
   setStoredSession: (value) => ipcRenderer.invoke('session-set', value),
   openOutputs: (displayIds, cleanIds, profiles, soundId) => ipcRenderer.invoke('open-outputs', displayIds, cleanIds, profiles, soundId),
-  openStage: (displayId) => ipcRenderer.invoke('open-stage', displayId),
+  openStage: (displayId, options) => ipcRenderer.invoke('open-stage', displayId, options),
   openServiceEditor: (payload) => ipcRenderer.invoke('open-service-editor', payload),
   closeServiceEditor: () => ipcRenderer.invoke('close-service-editor'),
   closeOutputs: () => ipcRenderer.invoke('close-outputs'),
@@ -52,3 +55,11 @@ contextBridge.exposeInMainWorld('anthem', {
   recordingUpload: (payload) => ipcRenderer.invoke('recording-upload', payload),
   recordingReveal: () => ipcRenderer.invoke('recording-reveal'),
 });
+
+// Hidden test mode with fake screens only: plug/unplug screens and read where windows are.
+if (process.env.ANTHEM_PRESENTER_HIDDEN === '1' && process.env.ANTHEM_PRESENTER_FAKE_DISPLAYS) {
+  contextBridge.exposeInMainWorld('anthemTest', {
+    setFakeDisplays: (list) => ipcRenderer.invoke('test-set-fake-displays', list),
+    windowLayout: () => ipcRenderer.invoke('test-window-layout'),
+  });
+}

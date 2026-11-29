@@ -362,6 +362,8 @@ export interface DisplayInfo {
   x: number;
   y: number;
   primary: boolean;
+  /** The Anthem control window is on this display right now. */
+  control?: boolean;
 }
 
 export interface PresenterSlide {

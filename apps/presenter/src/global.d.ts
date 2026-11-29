@@ -1,4 +1,4 @@
-import type { CachedService, DisplayInfo, PresentationState } from '@anthem/shared';
+import type { CachedService, DisplayInfo, PresentationState, ScreenAspect, ScreenFit } from '@anthem/shared';
 
 export interface CachedSummary {
   serviceId: string;
@@ -39,6 +39,10 @@ export interface OutputProfile {
   warpBottomRightY: number;
   warpBottomLeftX: number;
   warpBottomLeftY: number;
+  /** Shape of this screen (Auto: from its resolution). */
+  aspect?: ScreenAspect;
+  /** How 16:9 slides fill a screen of another shape. */
+  fit?: ScreenFit;
 }
 
 export interface OscConfig {
@@ -70,6 +74,12 @@ export interface PresenterInfo {
 export interface AnthemApi {
   isElectron: boolean;
   getDisplays: () => Promise<DisplayInfo[]>;
+  /** Moves the operator window onto a display. */
+  moveControlWindow?: (displayId: number) => Promise<boolean>;
+  /** Flashes a big number on each listed physical screen for a few seconds. */
+  identifyDisplays?: (entries: Array<{ id: number; number: number; caption: string }>) => Promise<string[]>;
+  /** The operator window was moved off a screen that now shows an audience window. */
+  onControlMoved?: (callback: (payload: { displayId: number }) => void) => () => void;
   sendOsc: (target: { host: string; port: number; address: string; args?: Array<string | number> }) => Promise<boolean>;
   /** The saved sign-in (encrypted on disk by the OS), or null. */
   getStoredSession?: () => Promise<{ serverUrl: string; token: string; user: unknown } | null>;
@@ -81,7 +91,7 @@ export interface AnthemApi {
     profiles?: Record<string, OutputProfile>,
     soundId?: number | null,
   ) => Promise<number>;
-  openStage: (displayId: number | null) => Promise<boolean>;
+  openStage: (displayId: number | null, options?: { aspect?: ScreenAspect }) => Promise<boolean>;
   openServiceEditor: (payload: {
     serverUrl: string;
     token: string;
@@ -96,7 +106,14 @@ export interface AnthemApi {
   onPreviewClosed: (callback: () => void) => () => void;
   sendState: (state: PresentationState) => Promise<boolean>;
   getState: () => Promise<PresentationState | null>;
-  getPresenterStatus: () => Promise<{ outputs: number; stage: boolean; preview?: boolean }>;
+  getPresenterStatus: () => Promise<{
+    outputs: number;
+    stage: boolean;
+    preview?: boolean;
+    wantedOutputs?: number[];
+    wantedStage?: number | null;
+    wantedPreview?: number | null;
+  }>;
   getInfo: () => Promise<PresenterInfo>;
   getWebUrls: () => Promise<{ stageUrl: string; remoteUrl: string; key: string }>;
   getDiagnostics: () => Promise<Record<string, unknown>>;

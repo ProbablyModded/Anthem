@@ -18,7 +18,7 @@ import type {
   TemplateVariables,
   TextElement,
 } from '@anthem/shared';
-import { SLIDE_HEIGHT, SLIDE_WIDTH, positionSectionLabel, resolveTemplateVariables } from '@anthem/shared';
+import { SLIDE_HEIGHT, SLIDE_WIDTH, anchorBox, positionSectionLabel, resolveTemplateVariables, smartCanvas } from '@anthem/shared';
 
 export type MediaResolver = (mediaId: string) => string | undefined;
 export type MediaKindResolver = (mediaId: string) => MediaKind | undefined;
@@ -104,6 +104,12 @@ interface SlideViewProps {
   mediaTrim?: Record<string, { start: number; end: number }>;
   renderBackground?: boolean;
   layout?: PresentationLayout;
+  /**
+   * How the 16:9 slide fills a box of another shape. contain (default): letterboxed as designed.
+   * smart: the slide canvas takes the box's shape and each element keeps its relative place at the
+   * same size (see anchorBox). stretch: stretched to fill.
+   */
+  fit?: 'contain' | 'smart' | 'stretch';
 }
 
 function animationStyle(element: SlideElement, animate?: boolean): CSSProperties {
@@ -861,12 +867,25 @@ export function SlideView({
   mediaTrim,
   renderBackground = true,
   layout,
+  fit = 'contain',
 }: SlideViewProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const { width, height } = useContainerSize(ref);
   const scale = width > 0 && height > 0 ? Math.min(width / SLIDE_WIDTH, height / SLIDE_HEIGHT) : 0;
-  const left = Math.max(0, (width - SLIDE_WIDTH * scale) / 2);
-  const top = Math.max(0, (height - SLIDE_HEIGHT * scale) / 2);
+  // Smart fit: a canvas of the box's shape (1920 wide or 1080 tall, the other side longer) at one scale.
+  const canvas =
+    fit === 'smart' && scale > 0 ? smartCanvas(width, height) : { scale, width: SLIDE_WIDTH, height: SLIDE_HEIGHT };
+  const transform =
+    fit === 'stretch' && scale > 0
+      ? `scale(${width / SLIDE_WIDTH}, ${height / SLIDE_HEIGHT})`
+      : `scale(${canvas.scale})`;
+  const left = fit === 'contain' ? Math.max(0, (width - SLIDE_WIDTH * scale) / 2) : 0;
+  const top = fit === 'contain' ? Math.max(0, (height - SLIDE_HEIGHT * scale) / 2) : 0;
+  const elements = positionSectionLabel(slide);
+  const placed =
+    fit === 'smart' && (canvas.width !== SLIDE_WIDTH || canvas.height !== SLIDE_HEIGHT)
+      ? elements.map((element) => ({ ...element, ...anchorBox(element, canvas.width, canvas.height) }))
+      : elements;
 
   const backgroundNode: ReactNode = renderBackground ? (
     <SlideBackgroundView
@@ -897,9 +916,9 @@ export function SlideView({
             position: 'absolute',
             left,
             top,
-            width: SLIDE_WIDTH,
-            height: SLIDE_HEIGHT,
-            transform: `scale(${scale})`,
+            width: canvas.width,
+            height: canvas.height,
+            transform,
             transformOrigin: 'top left',
             overflow: 'hidden',
             background: renderBackground ? '#000000' : 'transparent',
@@ -907,7 +926,7 @@ export function SlideView({
         >
           {backgroundNode}
           {animate ? <AnimationKeyframes /> : null}
-          {positionSectionLabel(slide).map((element) => (
+          {placed.map((element) => (
             <ElementView
               key={element.id}
               element={element}

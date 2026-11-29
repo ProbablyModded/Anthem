@@ -301,6 +301,8 @@ export function ServiceEditor() {
   // Canvas zoom: null = fit the stage; otherwise a fraction of the real 1920px slide.
   const [canvasZoom, setCanvasZoom] = useState<number | null>(null);
   const [canvasScale, setCanvasScale] = useState(1);
+  // Preview the slide on a 16:10 or 4:3 screen (read-only); 16:9 is the editing canvas.
+  const [previewAspect, setPreviewAspect] = useState<'16:9' | '16:10' | '4:3'>('16:9');
   const [playMotion, setPlayMotion] = useState(() => {
     try {
       return localStorage.getItem('anthem.editor.playMotion') !== 'false';
@@ -3753,7 +3755,13 @@ export function ServiceEditor() {
                     onDrop={handleSlideDrop}
                     ref={canvasStageRef}
                   >
-                    {currentSlide ? (
+                    {currentSlide && previewAspect !== '16:9' ? (
+                      // Read-only look at how a screen of another shape shows this slide (Smart fit).
+                      <div className="canvas-frame canvas-aspect-preview" style={{ aspectRatio: previewAspect === '4:3' ? '4 / 3' : '16 / 10', width: `min(100%, calc((100vh - 320px) * ${previewAspect === '4:3' ? 1.3333 : 1.6}))` }}>
+                        <SlideView slide={displaySlide(currentSlide)} resolveMedia={resolveMedia} resolveMediaKind={resolveMediaKind} mediaTrim={mediaTrim} preview fit="smart" />
+                        <span className="canvas-aspect-note">{previewAspect} preview (Smart fit) · switch to 16:9 to edit</span>
+                      </div>
+                    ) : currentSlide ? (
                       <SlideCanvas
                         slide={displaySlide(currentSlide)}
                         onContextMenu={(event, elementId) => {
@@ -3805,6 +3813,19 @@ export function ServiceEditor() {
                           {playMotion ? <Pause size={13} /> : <Play size={13} />}
                         </button>
                       ) : null}
+                      {(['16:9', '16:10', '4:3'] as const).map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          className={previewAspect === value ? 'active' : ''}
+                          onClick={() => setPreviewAspect(value)}
+                          title={value === '16:9' ? 'Edit the 16:9 slide' : `Preview on a ${value} screen (Smart fit: text keeps its size and place)`}
+                          aria-pressed={previewAspect === value}
+                        >
+                          {value}
+                        </button>
+                      ))}
+                      <span className="canvas-zoom-divider" aria-hidden="true" />
                       <button type="button" onClick={() => zoomCanvasBy(1 / 1.25)} title="Zoom out (Ctrl + wheel)" aria-label="Zoom out">
                         <ZoomOut size={13} />
                       </button>

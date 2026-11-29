@@ -5,6 +5,7 @@ import {
   SLIDE_WIDTH,
   lyricFlowEasing,
   lyricFlowLayout,
+  smartCanvas,
   type LyricFlowSettings,
   type LyricFlowSlot,
 } from '@anthem/shared';
@@ -32,6 +33,7 @@ export function LyricFlowView({
   animate = true,
   className,
   style,
+  fit = 'contain',
 }: {
   blocks: LyricFlowBlock[];
   current: number;
@@ -43,6 +45,8 @@ export function LyricFlowView({
   animate?: boolean;
   className?: string;
   style?: CSSProperties;
+  /** contain: the 16:9 layout, letterboxed. smart: the flow uses the screen's full height and stays centered. */
+  fit?: 'contain' | 'smart' | 'stretch';
 }) {
   const outer = useRef<HTMLDivElement | null>(null);
   const [box, setBox] = useState({ width: 0, height: 0 });
@@ -79,17 +83,27 @@ export function LyricFlowView({
   const upcomingColor = settings.upcomingColor || color;
   const tinted = currentColor.toLowerCase() !== upcomingColor.toLowerCase();
   const scale = box.width > 0 && box.height > 0 ? Math.min(box.width / SLIDE_WIDTH, box.height / SLIDE_HEIGHT) : 0;
+  // Smart fit: a canvas of the screen's shape; the flow area keeps its margins and grows with it.
+  const canvas = fit === 'smart' && scale > 0 ? smartCanvas(box.width, box.height) : { scale, width: SLIDE_WIDTH, height: SLIDE_HEIGHT };
+  const area = {
+    x: LYRIC_FLOW_AREA.x + (canvas.width - SLIDE_WIDTH) / 2,
+    y: LYRIC_FLOW_AREA.y,
+    width: LYRIC_FLOW_AREA.width,
+    height: LYRIC_FLOW_AREA.height + (canvas.height - SLIDE_HEIGHT),
+  };
+  const transform =
+    fit === 'stretch' && scale > 0 ? `scale(${box.width / SLIDE_WIDTH}, ${box.height / SLIDE_HEIGHT})` : `scale(${canvas.scale})`;
   const lastPlaced = useRef<{ current: number; key: string } | null>(null);
 
   useLayoutEffect(() => {
     if (scale <= 0) return;
     const heights = blocks.map((block) => nodes.current.get(block.key)?.offsetHeight ?? 0);
-    const layout = lyricFlowLayout(heights, current, settings);
+    const layout = lyricFlowLayout(heights, current, settings, area);
     const slotFor = (index: number): LyricFlowSlot =>
       layout.get(index) ??
       (index < current
-        ? { slot: -2, y: LYRIC_FLOW_AREA.y - 400 - (heights[index] ?? 0), scale: 1, opacity: 0, upcomingTint: 0 }
-        : { slot: 3, y: SLIDE_HEIGHT + 200, scale: settings.upcomingSize / settings.currentSize, opacity: 0, upcomingTint: 1 });
+        ? { slot: -2, y: area.y - 400 - (heights[index] ?? 0), scale: 1, opacity: 0, upcomingTint: 0 }
+        : { slot: 3, y: canvas.height + 200, scale: settings.upcomingSize / settings.currentSize, opacity: 0, upcomingTint: 1 });
     const step = `${current}|${blocks.map((block) => block.key).join(',')}`;
     // Animate only real navigation (not re-renders, resizes or font loads).
     const moving = animate && settings.duration > 0 && lastPlaced.current !== null && lastPlaced.current.key !== step;
@@ -134,7 +148,7 @@ export function LyricFlowView({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current, blocks, settings, scale, fontsReady, tinted]);
+  }, [current, blocks, settings, scale, fontsReady, tinted, canvas.width, canvas.height]);
 
   const textStyle: CSSProperties = {
     fontFamily,
@@ -159,11 +173,11 @@ export function LyricFlowView({
         <div
           style={{
             position: 'absolute',
-            left: (box.width - SLIDE_WIDTH * scale) / 2,
-            top: (box.height - SLIDE_HEIGHT * scale) / 2,
-            width: SLIDE_WIDTH,
-            height: SLIDE_HEIGHT,
-            transform: `scale(${scale})`,
+            left: fit === 'contain' ? (box.width - SLIDE_WIDTH * scale) / 2 : 0,
+            top: fit === 'contain' ? (box.height - SLIDE_HEIGHT * scale) / 2 : 0,
+            width: canvas.width,
+            height: canvas.height,
+            transform,
             transformOrigin: '0 0',
           }}
         >
@@ -177,9 +191,9 @@ export function LyricFlowView({
               data-lyric-index={index}
               style={{
                 position: 'absolute',
-                left: LYRIC_FLOW_AREA.x,
+                left: area.x,
                 top: 0,
-                width: LYRIC_FLOW_AREA.width,
+                width: area.width,
                 transformOrigin: origin,
                 willChange: 'transform, opacity',
                 opacity: 0,

@@ -69,6 +69,9 @@ const EDITOR_TOP_OFFSET = 64;
 let stageWindow = null;
 // Optional operator preview on another monitor (mirrors the output, never counts as one).
 let previewWindow = null;
+let previewDisplayId = null;
+/** The screen the fullscreen preview belongs on, kept while that screen is unplugged. */
+let desiredPreviewDisplayId = null;
 let outputWindows = [];
 let outputDisplayIds = [];
 let cleanOutputIds = [];
@@ -630,8 +633,147 @@ const TEST_HIDDEN = process.env.ANTHEM_PRESENTER_HIDDEN === '1';
 function hiddenForTests() {
   return TEST_HIDDEN ? { show: false, fullscreen: false, alwaysOnTop: false } : {};
 }
+/** Hidden test windows stay put at their bounds (fullscreen would jump to the real monitor). */
+function goFullScreen(win) {
+  if (!TEST_HIDDEN) win.setFullScreen(true);
+}
 function hiddenWebPreferences() {
   return TEST_HIDDEN ? { offscreen: true, backgroundThrottling: false } : {};
+}
+
+/**
+ * Hidden test mode only: ANTHEM_PRESENTER_FAKE_DISPLAYS (JSON list of { id, label, x, y, width, height })
+ * stands in for the connected screens, so screen roles and hot-plug can be tested on one monitor.
+ */
+let fakeDisplays = null;
+function toFakeDisplay(item, index) {
+  const bounds = { x: Number(item.x) || 0, y: Number(item.y) || 0, width: Number(item.width) || 1920, height: Number(item.height) || 1080 };
+  return { id: Number(item.id) || index + 1, label: String(item.label || `Fake ${index + 1}`), bounds, workArea: bounds, size: { width: bounds.width, height: bounds.height }, scaleFactor: 1 };
+}
+if (TEST_HIDDEN && process.env.ANTHEM_PRESENTER_FAKE_DISPLAYS) {
+  try {
+    fakeDisplays = JSON.parse(process.env.ANTHEM_PRESENTER_FAKE_DISPLAYS).map(toFakeDisplay);
+  } catch {
+    fakeDisplays = null;
+  }
+}
+function allDisplays() {
+  return fakeDisplays ?? screen.getAllDisplays();
+}
+function primaryDisplay() {
+  if (!fakeDisplays) return screen.getPrimaryDisplay();
+  return fakeDisplays.find((display) => display.bounds.x === 0 && display.bounds.y === 0) ?? fakeDisplays[0];
+}
+/** The display that holds most of a window (like screen.getDisplayMatching, but fake-display aware). */
+function displayForBounds(bounds) {
+  if (!fakeDisplays) return screen.getDisplayMatching(bounds);
+  let best = primaryDisplay();
+  let bestArea = -1;
+  for (const display of fakeDisplays) {
+    const b = display.bounds;
+    const w = Math.max(0, Math.min(bounds.x + bounds.width, b.x + b.width) - Math.max(bounds.x, b.x));
+    const h = Math.max(0, Math.min(bounds.y + bounds.height, b.y + b.height) - Math.max(bounds.y, b.y));
+    if (w * h > bestArea) {
+      best = display;
+      bestArea = w * h;
+    }
+  }
+  return best;
+}
+function controlDisplayId() {
+  if (!controlWindow || controlWindow.isDestroyed()) return null;
+  return String(displayForBounds(controlWindow.getBounds()).id);
+}
+
+/** Move the operator window onto a display (maximized there), keeping its size when it fits. */
+function moveControlTo(displayId) {
+  if (!controlWindow || controlWindow.isDestroyed()) return false;
+  const display = allDisplays().find((item) => String(item.id) === String(displayId));
+  if (!display) return false;
+  if (controlDisplayId() === String(display.id)) return true;
+  const work = display.workArea;
+  const wasMaximized = controlWindow.isMaximized();
+  if (controlWindow.isFullScreen()) controlWindow.setFullScreen(false);
+  if (wasMaximized) controlWindow.unmaximize();
+  const [width, height] = controlWindow.getSize();
+  const w = Math.min(width, work.width);
+  const h = Math.min(height, work.height);
+  controlWindow.setBounds({ x: work.x + Math.round((work.width - w) / 2), y: work.y + Math.round((work.height - h) / 2), width: w, height: h });
+  if (wasMaximized && !TEST_HIDDEN) controlWindow.maximize();
+  return true;
+}
+
+/** Display ids that show a window the operator can't use (audience outputs, stage, fullscreen preview). */
+function occupiedDisplayIds() {
+  const ids = new Set(outputWindows.filter((win) => !win.isDestroyed()).map((win) => win.anthemDisplayId));
+  if (stageWindow && !stageWindow.isDestroyed() && stageDisplayId !== null) ids.add(String(stageDisplayId));
+  if (previewWindow && !previewWindow.isDestroyed() && previewDisplayId !== null) ids.add(String(previewDisplayId));
+  return ids;
+}
+
+/**
+ * After a screen is unplugged Windows moves its windows elsewhere. If the operator window ended up
+ * under an audience output, move it to a screen that is free (Windows' main display first). The
+ * audience output itself is never moved onto the operator's screen.
+ */
+function rescueControlWindow() {
+  const current = controlDisplayId();
+  if (current === null) return;
+  const occupied = occupiedDisplayIds();
+  if (!occupied.has(current)) return;
+  const displays = allDisplays();
+  const primary = primaryDisplay();
+  const free = [primary, ...displays].find((display) => display && !occupied.has(String(display.id)));
+  if (free) {
+    moveControlTo(free.id);
+    if (!controlWindow.isDestroyed()) controlWindow.webContents.send('control-moved', { displayId: free.id });
+  }
+}
+
+let identifyWindows = [];
+/** Flash a big number on each physical screen so the operator can tell them apart. */
+function identifyDisplays(entries) {
+  for (const win of identifyWindows) if (!win.isDestroyed()) win.destroy();
+  identifyWindows = [];
+  const displays = allDisplays();
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const display = displays.find((item) => String(item.id) === String(entry.id));
+    if (!display) continue;
+    const number = String(entry.number ?? '').slice(0, 3);
+    const caption = String(entry.caption ?? '').slice(0, 80);
+    const escape = (value) => value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+    const html = `<!doctype html><meta charset="utf-8"><style>
+      html,body{margin:0;height:100%;background:rgba(8,10,16,.72);color:#fff;font-family:"Segoe UI",system-ui,sans-serif;overflow:hidden}
+      body{display:grid;place-items:center;text-align:center}
+      .n{font-size:min(60vh,60vw);font-weight:800;line-height:1;text-shadow:0 0 40px rgba(0,0,0,.6)}
+      .c{font-size:min(5vh,5vw);opacity:.85;margin-top:2vh}
+      .f{position:fixed;inset:0;border:1.2vmin solid #7aa2ff;box-sizing:border-box}
+    </style><div class="f"></div><div><div class="n">${escape(number)}</div><div class="c">${escape(caption)}</div></div>`;
+    const win = new BrowserWindow({
+      ...display.bounds,
+      frame: false,
+      transparent: true,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      focusable: false,
+      resizable: false,
+      show: false,
+      backgroundColor: '#00000000',
+      webPreferences: { ...hiddenWebPreferences(), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    });
+    win.anthemDisplayId = String(display.id);
+    win.setIgnoreMouseEvents(true);
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    if (!TEST_HIDDEN) win.once('ready-to-show', () => win.showInactive());
+    identifyWindows.push(win);
+  }
+  const shown = identifyWindows.slice();
+  setTimeout(() => {
+    for (const win of shown) if (!win.isDestroyed()) win.destroy();
+    identifyWindows = identifyWindows.filter((win) => !shown.includes(win));
+  }, 2600);
+  return identifyWindows.map((win) => win.anthemDisplayId);
 }
 
 function loadView(win, mode, extraQuery = {}) {
@@ -736,7 +878,7 @@ function createOutputWindow(display) {
   win.setAlwaysOnTop(true, 'screen-saver');
   win.setIgnoreMouseEvents(true);
   win.setBounds(display.bounds);
-  win.setFullScreen(true);
+  goFullScreen(win);
   if (!TEST_HIDDEN) win.showInactive();
   win.webContents.setAudioMuted(false);
   win.webContents.on('did-finish-load', () => sendStateTo(win));
@@ -760,7 +902,7 @@ function createOutputWindow(display) {
  * reload or blank the other one.
  */
 function reconcileOutputs() {
-  const displays = screen.getAllDisplays();
+  const displays = allDisplays();
   const wanted = outputDisplayIds
     .map((id) => displays.find((display) => String(display.id) === String(id)))
     .filter(Boolean);
@@ -779,7 +921,7 @@ function reconcileOutputs() {
       const target = display.bounds;
       if (bounds.x !== target.x || bounds.y !== target.y || bounds.width !== target.width || bounds.height !== target.height) {
         win.setBounds(target);
-        win.setFullScreen(true);
+        goFullScreen(win);
       }
     }
   }
@@ -816,15 +958,20 @@ function closeStage(clearAssignment = true) {
   broadcastState();
 }
 
-function closePreview() {
-  if (previewWindow && !previewWindow.isDestroyed()) previewWindow.close();
+function closePreview(clearAssignment = true) {
+  const closing = previewWindow;
   previewWindow = null;
+  previewDisplayId = null;
+  if (clearAssignment) desiredPreviewDisplayId = null;
+  if (closing && !closing.isDestroyed()) closing.close();
 }
 
 /** Shows the audience output (with its transitions) on another screen for the operator. */
 function createPreview(displayId) {
   closePreview();
-  const display = screen.getAllDisplays().find((item) => String(item.id) === String(displayId));
+  const display = allDisplays().find((item) => String(item.id) === String(displayId));
+  previewDisplayId = display ? display.id : null;
+  desiredPreviewDisplayId = previewDisplayId;
   previewWindow = new BrowserWindow({
     width: 1280,
     height: 720,
@@ -846,20 +993,27 @@ function createPreview(displayId) {
   });
   if (display) {
     previewWindow.setBounds(display.bounds);
-    previewWindow.setFullScreen(true);
+    goFullScreen(previewWindow);
   }
   previewWindow.webContents.on('did-finish-load', () => sendStateTo(previewWindow));
+  const thisPreview = previewWindow;
   previewWindow.on('closed', () => {
+    // Closed by closePreview (replaced, or its screen was unplugged): nothing to report.
+    if (previewWindow !== thisPreview) return;
     previewWindow = null;
+    previewDisplayId = null;
+    desiredPreviewDisplayId = null;
     if (controlWindow && !controlWindow.isDestroyed()) controlWindow.webContents.send('preview-closed');
   });
   loadView(previewWindow, 'output', { preview: '1' });
   return true;
 }
 
-function createStage(displayId) {
+let stageAspect = 'auto';
+function createStage(displayId, options) {
+  if (options && typeof options === 'object' && typeof options.aspect === 'string') stageAspect = options.aspect;
   closeStage(false);
-  const display = screen.getAllDisplays().find((item) => String(item.id) === String(displayId));
+  const display = allDisplays().find((item) => String(item.id) === String(displayId));
   stageDisplayId = display ? display.id : null;
   desiredStageDisplayId = stageDisplayId;
   stageWindow = new BrowserWindow({
@@ -883,7 +1037,7 @@ function createStage(displayId) {
   });
   if (display) {
     stageWindow.setBounds(display.bounds);
-    stageWindow.setFullScreen(true);
+    goFullScreen(stageWindow);
     stageWindow.setAlwaysOnTop(true, 'screen-saver');
   }
 
@@ -899,7 +1053,7 @@ function createStage(displayId) {
     stageDisplayId = null;
     broadcastState();
   });
-  loadView(stageWindow, 'stage');
+  loadView(stageWindow, 'stage', stageAspect !== 'auto' ? { aspect: stageAspect } : {});
   broadcastState();
   return true;
 }
@@ -1580,8 +1734,9 @@ ipcMain.handle('session-get', () => readStoredSession());
 ipcMain.handle('session-set', (_event, value) => writeStoredSession(value ?? null));
 
 ipcMain.handle('get-displays', () => {
-  const primary = screen.getPrimaryDisplay().id;
-  return screen.getAllDisplays().map((display, index) => ({
+  const primary = primaryDisplay().id;
+  const control = controlDisplayId();
+  return allDisplays().map((display, index) => ({
     id: display.id,
     label: display.label || `Display ${index + 1}`,
     width: display.size.width,
@@ -1589,8 +1744,11 @@ ipcMain.handle('get-displays', () => {
     x: display.bounds.x,
     y: display.bounds.y,
     primary: display.id === primary,
+    control: String(display.id) === control,
   }));
 });
+ipcMain.handle('move-control-window', (_event, displayId) => moveControlTo(displayId));
+ipcMain.handle('identify-displays', (_event, entries) => identifyDisplays(entries));
 
 ipcMain.handle('open-outputs', (_event, displayIds, cleanIds, profiles, soundId) =>
   createOutputs(
@@ -1615,7 +1773,7 @@ ipcMain.handle('recording-reveal', () => {
   ensureRecordingsDir();
   return require('electron').shell.openPath(recordingsDir());
 });
-ipcMain.handle('open-stage', (_event, displayId) => createStage(displayId ?? null));
+ipcMain.handle('open-stage', (_event, displayId, options) => createStage(displayId ?? null, options));
 ipcMain.handle('send-osc', (_event, target) => sendOsc(target));
 ipcMain.handle('open-service-editor', (_event, payload) => openServiceEditor(payload ?? {}));
 ipcMain.handle('close-service-editor', () => closeServiceEditor());
@@ -1629,7 +1787,15 @@ ipcMain.handle('send-state', (_event, state) => {
   return true;
 });
 ipcMain.handle('get-state', () => lastState);
-ipcMain.handle('get-presenter-status', () => ({ outputs: outputWindows.length, stage: Boolean(stageWindow), preview: Boolean(previewWindow) }));
+ipcMain.handle('get-presenter-status', () => ({
+  outputs: outputWindows.length,
+  stage: Boolean(stageWindow),
+  preview: Boolean(previewWindow),
+  // What should be open, including windows waiting for an unplugged screen to come back.
+  wantedOutputs: outputDisplayIds.map(Number),
+  wantedStage: desiredStageDisplayId === null ? null : Number(desiredStageDisplayId),
+  wantedPreview: desiredPreviewDisplayId === null ? null : Number(desiredPreviewDisplayId),
+}));
 ipcMain.handle('sync-service', (_event, payload) => syncService(payload));
 ipcMain.handle('list-cached', () => listCached());
 ipcMain.handle('load-cached', (_event, serviceId) => loadCached(serviceId));
@@ -1669,7 +1835,7 @@ ipcMain.handle('get-diagnostics', () => {
     cacheRoot,
     logPath,
     log,
-    displays: screen.getAllDisplays(),
+    displays: allDisplays(),
     outputDisplayIds,
     cleanOutputIds,
     outputProfiles,
@@ -1729,7 +1895,7 @@ app.whenReady().then(async () => {
       permission === 'midi' || permission === 'midiSysex' || permission === 'media' || permission === 'microphone',
   );
   const restoreAfterDisplayChange = () => {
-    const available = new Set(screen.getAllDisplays().map((display) => String(display.id)));
+    const available = new Set(allDisplays().map((display) => String(display.id)));
     if (outputDisplayIds.length > 0) reconcileOutputs();
     if (desiredStageDisplayId !== null) {
       const stageHealthy = stageWindow && !stageWindow.isDestroyed() && String(stageDisplayId) === String(desiredStageDisplayId);
@@ -1739,6 +1905,17 @@ app.whenReady().then(async () => {
         closeStage(false);
       }
     }
+    if (desiredPreviewDisplayId !== null) {
+      const wantedPreview = desiredPreviewDisplayId;
+      if (available.has(String(wantedPreview))) {
+        if (!previewWindow || String(previewDisplayId) !== String(wantedPreview)) createPreview(wantedPreview);
+      } else if (previewWindow) {
+        // Its screen is gone: close it rather than let Windows drop it over the control window.
+        closePreview(false);
+        desiredPreviewDisplayId = wantedPreview;
+      }
+    }
+    rescueControlWindow();
     if (controlWindow && !controlWindow.isDestroyed()) controlWindow.webContents.send('displays-changed');
   };
   screen.on('display-added', restoreAfterDisplayChange);
@@ -1746,6 +1923,21 @@ app.whenReady().then(async () => {
   screen.on('display-metrics-changed', () => {
     if (outputDisplayIds.length > 0) reconcileOutputs();
   });
+  if (TEST_HIDDEN && fakeDisplays) {
+    // Hidden test mode: plug and unplug fake screens.
+    ipcMain.handle('test-set-fake-displays', (_event, list) => {
+      fakeDisplays = (Array.isArray(list) ? list : []).map(toFakeDisplay);
+      restoreAfterDisplayChange();
+      return true;
+    });
+    ipcMain.handle('test-window-layout', () => ({
+      control: controlDisplayId(),
+      outputs: outputWindows.filter((win) => !win.isDestroyed()).map((win) => ({ display: win.anthemDisplayId, bounds: win.getBounds() })),
+      stage: stageWindow && !stageWindow.isDestroyed() ? { display: String(stageDisplayId), bounds: stageWindow.getBounds() } : null,
+      preview: previewWindow && !previewWindow.isDestroyed() ? { display: String(previewDisplayId), bounds: previewWindow.getBounds() } : null,
+      identify: identifyWindows.filter((win) => !win.isDestroyed()).map((win) => win.anthemDisplayId),
+    }));
+  }
 
   // Watchdog: if an output or stage renderer dies, rebuild it instead of
   // leaving a black projector until someone notices.
@@ -1753,7 +1945,7 @@ app.whenReady().then(async () => {
     if (outputDisplayIds.length > 0) {
       // Only displays that are connected count; a missing projector is not a
       // reason to touch the others.
-      const available = new Set(screen.getAllDisplays().map((display) => String(display.id)));
+      const available = new Set(allDisplays().map((display) => String(display.id)));
       const connectedWanted = outputDisplayIds.filter((id) => available.has(String(id)));
       const broken =
         connectedWanted.some((id) => !outputWindows.some((win) => win.anthemDisplayId === String(id))) ||
@@ -1767,7 +1959,7 @@ app.whenReady().then(async () => {
       desiredStageDisplayId !== null &&
       (!stageWindow || stageWindow.isDestroyed() || stageWindow.webContents.isCrashed())
     ) {
-      const available = new Set(screen.getAllDisplays().map((display) => String(display.id)));
+      const available = new Set(allDisplays().map((display) => String(display.id)));
       if (available.has(String(desiredStageDisplayId))) {
         console.warn('[anthem-presenter] rebuilding unresponsive stage window');
         createStage(desiredStageDisplayId);
