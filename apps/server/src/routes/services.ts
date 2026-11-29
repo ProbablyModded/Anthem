@@ -969,6 +969,11 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
       } else {
         return reply.code(400).send({ error: 'Only song and media items can refresh from the library.' });
       }
+      // The regenerated slides keep the item's content template (media: only a background-free template).
+      const template = typeof meta.contentTemplateId === 'string' ? findSlideStyle(meta.contentTemplateId) : undefined;
+      if (template && (item.type !== 'media' || template.kind === 'template')) {
+        slides = slides.map((slide) => applySlideStyle(slide, template));
+      }
 
       db.prepare('UPDATE service_items SET slides = ?, title = ?, meta = ?, updated_at = ? WHERE id = ?').run(
         JSON.stringify(slides),

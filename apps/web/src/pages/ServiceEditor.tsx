@@ -182,7 +182,8 @@ function writeOfflineCache(serviceId: string, value: Omit<OfflineServiceCache, '
 type StyleScope = 'slide' | 'item' | 'type' | 'service';
 type TemplateItemType = 'song' | 'scripture' | 'slides' | 'media';
 /** One undo step: the current item's slides, or a restyle across several items. */
-type HistoryEntry = Slide[] | { bulk: Record<string, Slide[]> };
+/** One undo step: the current item's slides, or several items at once (with their meta when a restyle changed it). */
+type HistoryEntry = Slide[] | { bulk: Record<string, Slide[]>; meta?: Record<string, ServiceItem['meta']> };
 
 const TEMPLATE_TYPE_LABELS: Record<TemplateItemType, string> = {
   song: 'songs',
@@ -1428,11 +1429,16 @@ export function ServiceEditor() {
     } else {
       // A restyle across several items: put every one of them back in one step.
       const now: Record<string, Slide[]> = {};
+      const nowMeta: Record<string, ServiceItem['meta']> = {};
       for (const existing of items) {
-        if (existing.id in entry.bulk) now[existing.id] = existing.id === item.id ? item.slides : existing.slides;
+        if (!(existing.id in entry.bulk)) continue;
+        const live = existing.id === item.id ? item : existing;
+        now[existing.id] = live.slides;
+        nowMeta[existing.id] = live.meta;
       }
-      to.push({ bulk: now });
-      void writeItemSlides(entry.bulk);
+      to.push(entry.meta ? { bulk: now, meta: nowMeta } : { bulk: now });
+      const savedMeta = entry.meta;
+      void writeItemSlides(entry.bulk, savedMeta ? (existing) => savedMeta[existing.id] ?? existing.meta : undefined);
     }
     setSelectedElementId(null);
     setHistoryVersion((value) => value + 1);
@@ -2198,6 +2204,12 @@ export function ServiceEditor() {
           },
         })),
       },
+      {
+        label: 'Apply default template',
+        hint: defaultTemplateFor(item)?.name,
+        disabled: !canEdit || item.type === 'note' || item.slides.length === 0 || !defaultTemplateFor(item),
+        onSelect: () => void applyDefaultTemplates([item], false),
+      },
       ...(item.sourceId && (item.type === 'song' || item.type === 'media')
         ? ([{ label: 'Refresh from library', disabled: !canEdit, onSelect: () => void refreshItem(item) }] as ContextMenuEntry[])
         : []),
@@ -2272,6 +2284,67 @@ export function ServiceEditor() {
           ? `${targets.length} ${templateTypeLabel(item.type)} in this service`
           : 'the whole service';
     notify(`${style.name} applied to ${where}.`, 'success');
+  }
+
+  /** The default content template for an item: the type default from Settings (media: templates only). */
+  function defaultTemplateFor(item: ServiceItem): SlideStyle | null {
+    if (item.type === 'note') return null;
+    const id = defaultTemplates[item.type as TemplateItemType];
+    const style = id ? findSlideStyle(id) : undefined;
+    if (!style) return null;
+    return item.type === 'media' && style.kind !== 'template' ? null : style;
+  }
+
+  /**
+   * Applies default templates as one undo step. `onlyUnstyled` (the whole-service action) leaves
+   * items that already have their own template alone; the item menu resets that one item.
+   */
+  async function applyDefaultTemplates(targets: ServiceItem[], onlyUnstyled: boolean) {
+    const current = currentItemRef.current;
+    const before: Record<string, Slide[]> = {};
+    const after: Record<string, Slide[]> = {};
+    const templateOf: Record<string, string> = {};
+    const metaBefore: Record<string, ServiceItem['meta']> = {};
+    let kept = 0;
+    let noDefault = 0;
+    for (const entry of targets) {
+      const live = current && entry.id === current.id ? current : entry;
+      if (live.type === 'note' || live.slides.length === 0) continue;
+      if (onlyUnstyled && typeof live.meta?.contentTemplateId === 'string' && live.meta.contentTemplateId) {
+        kept += 1;
+        continue;
+      }
+      const style = defaultTemplateFor(live);
+      if (!style) {
+        noDefault += 1;
+        continue;
+      }
+      before[live.id] = live.slides;
+      metaBefore[live.id] = live.meta;
+      after[live.id] = live.slides.map((slide) => applySlideStyle(slide, style));
+      templateOf[live.id] = style.id;
+    }
+    const count = Object.keys(after).length;
+    if (count === 0) {
+      notify(
+        kept > 0 && noDefault === 0
+          ? 'Every item already has its own template.'
+          : 'No default template applies. Set one with "Make default for…" in the Style menu.',
+        'info',
+      );
+      return;
+    }
+    pastRef.current.push({ bulk: before, meta: metaBefore });
+    if (pastRef.current.length > 80) pastRef.current.shift();
+    futureRef.current = [];
+    lastHistoryAtRef.current = Date.now();
+    setHistoryVersion((value) => value + 1);
+    const failed = await writeItemSlides(after, (entry) => ({ ...entry.meta, contentTemplateId: templateOf[entry.id] }));
+    if (failed) return;
+    notify(
+      `Default template applied to ${count} item${count === 1 ? '' : 's'}${kept > 0 ? `; ${kept} with their own template kept` : ''}.`,
+      'success',
+    );
   }
 
   /** Saves the current slide's text styling (and optionally its background) as a content template. */
@@ -3638,6 +3711,14 @@ export function ServiceEditor() {
                                   title="Save this slide's text style (font, size, color, position, shadow) as a template"
                                 >
                                   Save as content template…
+                                </button>
+                                <button
+                                  type="button"
+                                  className="tool-button"
+                                  onClick={() => void applyDefaultTemplates(items, true)}
+                                  title="Give every item without its own template the default template for its type (one undo step)"
+                                >
+                                  Apply defaults to this service
                                 </button>
                                 {user?.role === 'admin' && styleChoice ? (
                                   defaultId === styleChoice ? (
