@@ -172,6 +172,12 @@ Still to do:
   - Each church is managed separately under a church ID on the same server: its own media, songs, Bibles, services, templates, settings and logins.
   - Server: logins are scoped to a church ID, and all data is partitioned per church.
   - Presenter: a church selector (at sign-in, or switchable later) so the operator picks which church's library and services to use.
+- [ ] Built-in updater:
+  - The installed presenter and the Windows server app check for new releases and install them from within the app: e.g. electron-updater for the presenter; the server tray app downloads and runs the new installer, then restarts the server.
+  - Releases are on GitHub Releases and the repo is private, so update checks need a public release feed, an access token, or a separate update host.
+  - The installers are unsigned: code signing matters for SmartScreen warnings and for checking update integrity.
+  - The server installer is large (~1.2 GB): consider delta or partial updates.
+  - Never update mid-service, and back up the database before server updates that include migrations.
 
 ## Milestone 5 — Operations
 
