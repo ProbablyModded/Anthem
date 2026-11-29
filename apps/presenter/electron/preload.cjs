@@ -76,4 +76,6 @@ contextBridge.exposeInMainWorld('anthemSongSelect', {
   library: () => ipcRenderer.invoke('songselect-library'),
   onState: (callback) => subscribe('songselect-state', callback),
   onProgress: (callback) => subscribe('songselect-progress', callback),
+  // The Service Editor's Songs page asked to open SongSelect (optionally for one song).
+  onOpenRequest: (callback) => subscribe('open-songselect', callback),
 });

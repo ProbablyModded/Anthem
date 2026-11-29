@@ -32,6 +32,7 @@ interface SongSelectApi {
   library: () => Promise<Song[]>;
   onState: (callback: (state: SongSelectState) => void) => () => void;
   onProgress: (callback: (progress: Progress) => void) => () => void;
+  onOpenRequest?: (callback: (request: { songId?: string }) => void) => () => void;
 }
 
 declare global {
@@ -47,7 +48,16 @@ const PART_NAMES: Record<string, string> = { lyrics: 'Lyrics', chords: 'Chord PD
  * SongSelect in the presenter: CCLI's site in an embedded browser (signed in with your own account),
  * with an Anthem toolbar to add the open song to the library.
  */
-export function SongSelectPanel({ onClose, notify }: { onClose: () => void; notify: (message: string) => void }) {
+export function SongSelectPanel({
+  onClose,
+  notify,
+  focusSongId,
+}: {
+  onClose: () => void;
+  notify: (message: string) => void;
+  /** Opened from a song in the Service Editor: show that song's "Get another key…". */
+  focusSongId?: string | null;
+}) {
   const api = window.anthemSongSelect;
   const browserRef = useRef<HTMLDivElement | null>(null);
   const [state, setState] = useState<SongSelectState | null>(null);
@@ -57,6 +67,13 @@ export function SongSelectPanel({ onClose, notify }: { onClose: () => void; noti
   const [songs, setSongs] = useState<Song[] | null>(null);
   const [another, setAnother] = useState<{ songId: string; key: string; chords: boolean; lead: boolean } | null>(null);
   const [error, setError] = useState('');
+
+  // Opened for one song (Service Editor → Songs → Get another key…): show it in the imported list.
+  useEffect(() => {
+    if (!focusSongId) return;
+    setShowLibrary(true);
+    setAnother({ songId: focusSongId, key: '', chords: true, lead: true });
+  }, [focusSongId]);
 
   useEffect(() => {
     if (!api) return;

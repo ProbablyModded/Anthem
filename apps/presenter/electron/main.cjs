@@ -1314,6 +1314,8 @@ async function openServiceEditor({ serverUrl, token, serviceId, route }) {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        // One narrow bridge: open the SongSelect panel from the Songs page (see editor-preload.cjs).
+        preload: path.join(__dirname, 'editor-preload.cjs'),
       },
     });
     editorView.setBackgroundColor('#0b0d12');
@@ -1742,6 +1744,10 @@ function getSongSelect() {
       getControlWindow: () => controlWindow,
       readStoredSession,
       testMode: TEST_HIDDEN,
+      // The Songs page in the Service Editor refreshes when songs were imported.
+      onSongsChanged: () => {
+        if (editorView && !editorView.webContents.isDestroyed()) editorView.webContents.send('anthem-songs-changed');
+      },
     });
   }
   return songSelect;
@@ -1754,6 +1760,14 @@ ipcMain.handle('songselect-state', () => getSongSelect().state());
 ipcMain.handle('songselect-import', (_event, options) => getSongSelect().importSong(options ?? {}));
 ipcMain.handle('songselect-get-key', (_event, options) => getSongSelect().getAnotherKey(options ?? {}));
 ipcMain.handle('songselect-library', () => getSongSelect().library());
+// The Songs page in the Service Editor view asks to open the SongSelect panel (optionally for one song).
+ipcMain.handle('editor-open-songselect', (event, options) => {
+  if (!editorView || event.sender !== editorView.webContents) return false;
+  if (!controlWindow || controlWindow.isDestroyed()) return false;
+  const songId = options && typeof options.songId === 'string' ? options.songId.slice(0, 80) : undefined;
+  controlWindow.webContents.send('open-songselect', { songId });
+  return true;
+});
 
 ipcMain.handle('get-displays', () => {
   const primary = primaryDisplay().id;

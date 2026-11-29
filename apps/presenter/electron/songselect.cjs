@@ -46,7 +46,7 @@ function hasSongFile(source, resource, key) {
   return Boolean(source && Array.isArray(source.files) && source.files.some((file) => file.resource === resource && (resource === 'lyrics' || file.key === key)));
 }
 
-function createSongSelect({ app, getControlWindow, readStoredSession, testMode }) {
+function createSongSelect({ app, getControlWindow, readStoredSession, testMode, onSongsChanged }) {
   // Test-only: a local mock SongSelect (never in packaged builds, only in hidden test mode).
   const testOrigin =
     testMode && !app.isPackaged && process.env.ANTHEM_SONGSELECT_TEST_ORIGIN
@@ -511,6 +511,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode }
       busy = false;
       send('songselect-state', stateSnapshot());
       void refreshPageInfo();
+      if (song && onSongsChanged) onSongsChanged();
     }
     return { song, results };
   }
@@ -547,6 +548,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode }
       busy = false;
       send('songselect-state', stateSnapshot());
       void refreshPageInfo();
+      if (song && onSongsChanged) onSongsChanged();
     }
     return { song, results };
   }

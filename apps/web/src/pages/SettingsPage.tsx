@@ -5,6 +5,7 @@ import { FONT_STACKS, setThemeOverrides, THEMES } from '@anthem/shared';
 import type { ThemeOverrides } from '@anthem/shared';
 import { api, formatDate, formatDateTime } from '../api';
 import { PageHeader } from '../components/Shell';
+import { SongImportSettings } from '../components/SongImportSettings';
 import { Field, Spinner, useToast } from '../components/ui';
 import { useAuth } from '../auth';
 import { invalidateFontCache } from '../fonts';
@@ -990,6 +991,8 @@ export function SettingsPage() {
             </button>
           ) : null}
         </section>
+
+        <SongImportSettings canEdit={user?.role !== 'viewer'} />
 
         <section className="panel settings-wide">
           <div className="panel-heading">

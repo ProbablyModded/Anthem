@@ -17,7 +17,8 @@ import { api } from '../api';
 import { songFromPlainText, songToPlainText } from '../songText';
 import { ArrangementEditor } from '../editor/ArrangementEditor';
 import { PageHeader } from '../components/Shell';
-import { EmptyState, Field, Spinner, useToast } from '../components/ui';
+import { EmptyState, Field, Modal, Spinner, useToast } from '../components/ui';
+import { SongSelectFiles } from '../components/SongSelectFiles';
 import { useAuth } from '../auth';
 import { useSectionColors } from '../sectionColors';
 
@@ -56,7 +57,6 @@ export function Songs() {
   const [selected, setSelected] = useState<Song | null>(null);
   const [draft, setDraft] = useState<Song | null>(null);
   const [saving, setSaving] = useState(false);
-  const [importing, setImporting] = useState(false);
   const [lyricsMode, setLyricsMode] = useState<'sections' | 'text'>(() => {
     try {
       return localStorage.getItem('anthem.songs.lyricsMode') === 'text' ? 'text' : 'sections';
@@ -73,8 +73,15 @@ export function Songs() {
     if (draft) setPlainText(songToPlainText(draft));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft?.id]);
-  const fileRef = useRef<HTMLInputElement | null>(null);
   const canEdit = user?.role !== 'viewer';
+  // SongSelect import runs in Anthem Presenter (its embedded browser). Inside the presenter this page
+  // gets a small bridge; in a plain browser the button explains where to find it.
+  const presenter = window.anthemPresenter;
+  const [songSelectHelp, setSongSelectHelp] = useState<null | 'import' | 'key'>(null);
+  const openSongSelect = (songId?: string) => {
+    if (presenter) void presenter.openSongSelect(songId ? { songId } : {});
+    else setSongSelectHelp(songId ? 'key' : 'import');
+  };
 
   const load = async (query = '') => {
     setLoading(true);
@@ -90,6 +97,29 @@ export function Songs() {
 
   useEffect(() => {
     void load();
+  }, []);
+
+  // Songs added in the presenter's SongSelect panel show up without a manual reload.
+  const searchRef = useRef(search);
+  searchRef.current = search;
+  const selectedIdRef = useRef<string | null>(null);
+  selectedIdRef.current = selected?.id ?? null;
+  useEffect(() => {
+    if (!presenter?.onSongsChanged) return;
+    return presenter.onSongsChanged(() => {
+      void load(searchRef.current);
+      const id = selectedIdRef.current;
+      if (id) {
+        void api<{ song: Song }>(`/api/songs/${id}`)
+          .then((data) => {
+            // Only the SongSelect details change; unsaved edits to the song stay.
+            setSelected((current) => (current?.id === id ? { ...current, source: data.song.source } : current));
+            setDraft((current) => (current?.id === id ? { ...current, source: data.song.source } : current));
+          })
+          .catch(() => undefined);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -120,35 +150,6 @@ export function Songs() {
     };
     setSelected(song);
     setDraft(song);
-  };
-
-  const importProPresenter = async (file: File) => {
-    setImporting(true);
-    try {
-      const form = new FormData();
-      form.append('file', file);
-      const response = await fetch('/api/songs/import/propresenter', {
-        method: 'POST',
-        body: form,
-        credentials: 'include',
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(typeof payload.error === 'string' ? payload.error : `Import failed (${response.status}).`);
-      }
-      const song = payload.song as Song;
-      setSongs((current) => [song, ...current]);
-      selectSong(song);
-      const warnings = Array.isArray(payload.warnings) ? payload.warnings : [];
-      notify(
-        `Imported “${song.title}” with ${song.sections.length} sections${warnings.length ? ` (${warnings.length} warnings)` : ''}.`,
-        'success',
-      );
-    } catch (error) {
-      notify(error instanceof Error ? error.message : 'Could not import that ProPresenter file.', 'error');
-    } finally {
-      setImporting(false);
-    }
   };
 
   const save = async () => {
@@ -385,19 +386,8 @@ export function Songs() {
         actions={
           canEdit ? (
             <div className="button-row">
-              <input
-                ref={fileRef}
-                type="file"
-                accept=".pro,.pro6,.pro5,.pro4,.pro6x,application/octet-stream,text/xml,application/xml"
-                hidden
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) void importProPresenter(file);
-                  event.target.value = '';
-                }}
-              />
-              <button type="button" className="button ghost" onClick={() => fileRef.current?.click()} disabled={importing}>
-                <UploadCloud size={17} /> {importing ? 'Importing…' : 'Import ProPresenter'}
+              <button type="button" className="button ghost" onClick={() => openSongSelect()}>
+                <UploadCloud size={17} /> Import from SongSelect
               </button>
               <button type="button" className="button primary" onClick={startNew}>
                 <Plus size={17} /> New song
@@ -513,6 +503,8 @@ export function Songs() {
                   />
                 </Field>
               </div>
+
+              {draft.source && draft.id ? <SongSelectFiles song={draft} canEdit={canEdit} onGetAnotherKey={() => openSongSelect(draft.id)} /> : null}
 
               <div className="transpose-bar">
                 <div>
@@ -726,6 +718,29 @@ export function Songs() {
           )}
         </section>
       </div>
+      <Modal
+        open={songSelectHelp !== null}
+        title={songSelectHelp === 'key' ? 'Get another key' : 'Import from SongSelect'}
+        onClose={() => setSongSelectHelp(null)}
+        footer={<button type="button" className="button primary" onClick={() => setSongSelectHelp(null)}>OK</button>}
+      >
+        <div className="songselect-help">
+          <p>
+            SongSelect import runs in <strong>Anthem Presenter</strong>, where CCLI SongSelect opens in its own window
+            and you sign in with your CCLI account. A web browser can't do that part.
+          </p>
+          <ol>
+            <li>Open Anthem Presenter on this computer or the booth computer.</li>
+            <li>Click the music-note button (SongSelect) in its top bar.</li>
+            <li>
+              {songSelectHelp === 'key'
+                ? 'Choose "Imported songs", then "Get another key…" for this song.'
+                : 'Find a song and click "Add this song". Pick a key or keep the default.'}
+            </li>
+          </ol>
+          <p className="muted">Imported songs, their chord and lead sheet PDFs and CCLI details show up here in Songs.</p>
+        </div>
+      </Modal>
     </div>
   );
 }

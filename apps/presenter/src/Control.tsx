@@ -308,6 +308,9 @@ export function Control() {
   const [controlDisplayId, setControlDisplayId] = useState<number | null>(null);
   const [screensOpen, setScreensOpen] = useState(false);
   const [songSelectOpen, setSongSelectOpen] = useState(false);
+  const [songSelectFocus, setSongSelectFocus] = useState<{ songId?: string; at: number } | null>(null);
+  // Long-lived listeners call the latest changeMode through this ref.
+  const changeModeRef = useRef<(next: 'presentation' | 'editor') => Promise<void>>(async () => undefined);
   const screenIds: ScreenSetupIds = {
     controlId: controlDisplayId,
     outputIds,
@@ -456,11 +459,18 @@ export function Control() {
     const offControlMoved = api.onControlMoved?.(() =>
       flash('A screen was unplugged, so the control window moved to a free screen.'),
     );
+    // The Service Editor's Songs page asked for SongSelect: leave the editor and open the panel.
+    const offOpenSongSelect = window.anthemSongSelect?.onOpenRequest?.((request) => {
+      void changeModeRef.current('presentation');
+      setSongSelectFocus({ songId: request?.songId, at: Date.now() });
+      setSongSelectOpen(true);
+    });
     return () => {
       offSync();
       offState();
       offDisplays();
       offControlMoved?.();
+      offOpenSongSelect?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2625,6 +2635,7 @@ export function Control() {
     localStorage.setItem('anthem.presenter.stageLayout', value);
   }
 
+  changeModeRef.current = (next) => changeMode(next);
   async function changeMode(next: 'presentation' | 'editor') {
     if (!api || next === mode) return;
     if (next === 'editor') {
@@ -4384,7 +4395,17 @@ export function Control() {
         </div>
       ) : null}
 
-      {songSelectOpen ? <SongSelectPanel onClose={() => setSongSelectOpen(false)} notify={flash} /> : null}
+      {songSelectOpen ? (
+        <SongSelectPanel
+          key={songSelectFocus?.at ?? 0}
+          onClose={() => {
+            setSongSelectOpen(false);
+            setSongSelectFocus(null);
+          }}
+          notify={flash}
+          focusSongId={songSelectFocus?.songId ?? null}
+        />
+      ) : null}
 
       {screensOpen ? (
         <ScreensPanel

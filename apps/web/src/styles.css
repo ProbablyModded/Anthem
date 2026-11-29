@@ -1285,3 +1285,17 @@ input[type="color"]::-moz-color-swatch { border: none; border-radius: 5px; }
 .login-brand-stacked { flex-direction: column; align-items: flex-start; gap: 6px; }
 .login-signin-logo { width: 150px; height: auto; display: block; }
 .login-signin-logo.large { width: min(46%, 360px); filter: drop-shadow(0 30px 80px rgba(0, 0, 0, 0.55)); position: relative; }
+
+/* Songs: SongSelect details and imported files. */
+.songselect-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-2); margin: 4px 0 10px; }
+.songselect-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.songselect-card-head strong { font-size: 13px; }
+.songselect-card-head .eyebrow { display: block; }
+.songselect-attribution { margin: 0; font-size: 11px; color: var(--muted); white-space: pre-line; }
+.songselect-group { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.songselect-group-title { width: 96px; flex: none; color: var(--muted); font-size: 11px; }
+.songselect-files { display: flex; flex-wrap: wrap; gap: 5px; }
+.songselect-file { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; border: 1px solid rgba(74, 222, 128, 0.4); background: rgba(74, 222, 128, 0.1); color: var(--text); text-decoration: none; font-size: 11px; font-weight: 700; }
+.songselect-file:hover { border-color: var(--accent); }
+.songselect-link { font-size: 11px; }
+.songselect-help ol { margin: 8px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
