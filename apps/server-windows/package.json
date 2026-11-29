@@ -1,6 +1,6 @@
 {
   "name": "@anthem/server-windows",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Anthem Server for Windows: runs the Anthem server in the background with a tray icon.",
   "author": "Anthem",

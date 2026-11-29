@@ -85,7 +85,7 @@ app.addHook('onResponse', async (request, reply) => {
   }
 });
 
-app.get('/api/health', async () => ({ ok: true, name: 'Anthem', version: '0.2.0' }));
+app.get('/api/health', async () => ({ ok: true, name: 'Anthem', version: '0.3.0' }));
 
 await app.register(authRoutes);
 await app.register(userRoutes);
