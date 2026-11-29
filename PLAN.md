@@ -167,6 +167,11 @@ Still to do:
   - The setup page locks itself for good once an admin exists. Existing installs keep their accounts and never see it.
   - The Windows server installer opens the setup page on first launch.
   - Security: the setup page (and its API) is only reachable while no admin exists, and ideally only from localhost or with a one-time setup code printed to the server log and shown in the tray app.
+- [ ] Multi-church support (church selector):
+  - For when more than one church meets in the same building and shares one Anthem server.
+  - Each church is managed separately under a church ID on the same server: its own media, songs, Bibles, services, templates, settings and logins.
+  - Server: logins are scoped to a church ID, and all data is partitioned per church.
+  - Presenter: a church selector (at sign-in, or switchable later) so the operator picks which church's library and services to use.
 
 ## Milestone 5 — Operations
 
