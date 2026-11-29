@@ -125,7 +125,7 @@ export function StageDisplay({ state, now }: { state: PresentationState; now: Da
               }))}
               current={state.index}
               settings={resolveLyricFlowAlign(
-                mergeLyricFlow(state.layout?.lyricFlow, state.slides[state.index]?.slide.lyricFlow, { currentColor: '', upcomingColor: '' }),
+                mergeLyricFlow(state.layout?.lyricFlow, state.slides[state.index]?.slide.lyricFlow),
                 slideTextAlign(state.slides[state.index]?.slide),
               )}
               color="#ffffff"

@@ -19,6 +19,7 @@ import type {
   TextElement,
 } from '@anthem/shared';
 import { SLIDE_HEIGHT, SLIDE_WIDTH, anchorBox, positionSectionLabel, resolveTemplateVariables, smartCanvas } from '@anthem/shared';
+import { textElementCss } from './textStyle';
 
 export type MediaResolver = (mediaId: string) => string | undefined;
 export type MediaKindResolver = (mediaId: string) => MediaKind | undefined;
@@ -613,23 +614,7 @@ function TextElementView({
   const effectiveAlign = layout?.enabled ? layout.horizontalAlign : element.align;
   const maxLines = layout?.enabled ? layout.maxLines : 0;
   const textStyle: CSSProperties = {
-    fontFamily: element.fontFamily,
-    fontSize: `${fontSize}px`,
-    fontWeight: element.fontWeight,
-    fontStyle: element.italic ? 'italic' : 'normal',
-    textDecoration: element.underline ? 'underline' : 'none',
-    color: element.color,
-    lineHeight: element.lineHeight,
-    letterSpacing: `${element.letterSpacing}px`,
-    textAlign: effectiveAlign,
-    whiteSpace: 'pre-wrap',
-    overflowWrap: 'break-word',
-    WebkitTextStroke: element.outlineWidth > 0 ? `${element.outlineWidth}px ${element.outlineColor}` : undefined,
-    paintOrder: 'stroke fill',
-    textShadow:
-      element.shadow && element.shadow.color !== 'transparent'
-        ? `${element.shadow.x}px ${element.shadow.y}px ${element.shadow.blur}px ${element.shadow.color}`
-        : undefined,
+    ...textElementCss(element, fontSize, effectiveAlign),
     maxWidth: '100%',
     ...(maxLines > 0
       ? {

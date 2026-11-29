@@ -311,16 +311,22 @@ export function OutputView() {
     state.slides.forEach((entry, position) => {
       if (entry.itemId !== currentSlide.itemId) return;
       if (position === state.index) current = blocks.length;
-      blocks.push({ key: String(position), text: resolveTemplateVariables(lyricFlowText(entry.slide), variables) });
+      // Each block keeps its own slide's text styling (as the slide would show it, incl. the
+      // presentation layout's font scale and alignment when that is on).
+      const element = mainTextElement(entry.slide);
+      const styled =
+        element && layout?.enabled
+          ? { ...element, fontSize: Math.max(6, element.fontSize * (layout.fontScale / 100)), align: layout.horizontalAlign }
+          : element;
+      blocks.push({ key: String(position), text: resolveTemplateVariables(lyricFlowText(entry.slide), variables), element: styled });
     });
-    const textElement = mainTextElement(currentSlide.slide);
     return {
       blocks,
       current,
-      settings: resolveLyricFlowAlign(mergeLyricFlow(layout?.lyricFlow, currentSlide.slide.lyricFlow), slideTextAlign(currentSlide.slide)),
-      fontFamily: textElement?.fontFamily,
-      fontWeight: textElement?.fontWeight,
-      color: textElement?.color,
+      settings: resolveLyricFlowAlign(
+        mergeLyricFlow(layout?.lyricFlow, currentSlide.slide.lyricFlow),
+        layout?.enabled ? layout.verticalAlign : slideTextAlign(currentSlide.slide),
+      ),
     };
   })();
 
@@ -391,9 +397,6 @@ export function OutputView() {
                   blocks={lyricFlow.blocks}
                   current={lyricFlow.current}
                   settings={lyricFlow.settings}
-                  fontFamily={lyricFlow.fontFamily}
-                  fontWeight={lyricFlow.fontWeight}
-                  color={lyricFlow.color}
                   style={{ zIndex: 10 }}
                   fit={slideFit}
                 />

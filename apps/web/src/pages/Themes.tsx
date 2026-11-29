@@ -9,6 +9,7 @@ import {
   createTextElement,
   defaultStyleText,
   LABEL_CORNERS,
+  mainTextElement,
   mergeLyricFlow,
   resolveLyricFlowAlign,
 } from '@anthem/shared';
@@ -413,11 +414,8 @@ export function Themes() {
                   </label>
                   {draft.lyricFlow?.enabled ? (
                     <div className="grid-3">
-                      <Field label={`Current size (${draft.lyricFlow.currentSize}px)`}>
-                        <input type="range" min={40} max={140} value={draft.lyricFlow.currentSize} onChange={(event) => edit({ lyricFlow: { ...draft.lyricFlow!, currentSize: Number(event.target.value), upcomingSize: Math.min(draft.lyricFlow!.upcomingSize, Number(event.target.value)) } })} />
-                      </Field>
-                      <Field label={`Upcoming size (${Math.round((draft.lyricFlow.upcomingSize / draft.lyricFlow.currentSize) * 100)}%)`}>
-                        <input type="range" min={20} max={draft.lyricFlow.currentSize} value={draft.lyricFlow.upcomingSize} onChange={(event) => edit({ lyricFlow: { ...draft.lyricFlow!, upcomingSize: Number(event.target.value) } })} />
+                      <Field label={`Upcoming size (${Math.round(mergeLyricFlow(draft.lyricFlow).upcomingScale * 100)}%)`}>
+                        <input type="range" min={0.3} max={1} step={0.05} value={mergeLyricFlow(draft.lyricFlow).upcomingScale} onChange={(event) => edit({ lyricFlow: { ...draft.lyricFlow!, upcomingScale: Number(event.target.value) } })} />
                       </Field>
                       <Field label={`Upcoming opacity (${Math.round(draft.lyricFlow.upcomingOpacity * 100)}%)`}>
                         <input type="range" min={0.1} max={1} step={0.05} value={draft.lyricFlow.upcomingOpacity} onChange={(event) => edit({ lyricFlow: { ...draft.lyricFlow!, upcomingOpacity: Number(event.target.value) } })} />
@@ -502,14 +500,14 @@ function LyricFlowPreview({ draft }: { draft: SlideStyle }) {
     () => resolveLyricFlowAlign(mergeLyricFlow(draft.lyricFlow), draft.text.verticalAlign),
     [draft.lyricFlow, draft.text.verticalAlign],
   );
+  // The lyrics use the theme's own text box and styling, as on a real slide.
+  const element = useMemo(() => mainTextElement(sampleSlide(draft)), [draft]);
+  const blocks = useMemo(() => PREVIEW_LYRICS.map((block) => ({ ...block, element })), [element]);
   return (
     <LyricFlowView
-      blocks={PREVIEW_LYRICS}
+      blocks={blocks}
       current={current}
       settings={settings}
-      fontFamily={draft.text.fontFamily}
-      fontWeight={draft.text.fontWeight}
-      color={draft.text.color}
       style={{ zIndex: 2 }}
     />
   );

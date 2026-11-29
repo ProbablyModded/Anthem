@@ -238,7 +238,7 @@ describe('Lyric Flow layout', () => {
     const { lyricFlowLayout, DEFAULT_LYRIC_FLOW, sanitizeLyricFlow, mergeLyricFlow } = await import('./lyricFlow.js');
     const heights = [180, 360, 90, 270, 180];
     const settings = DEFAULT_LYRIC_FLOW;
-    const scale = settings.upcomingSize / settings.currentSize;
+    const scale = settings.upcomingScale;
     for (let current = 0; current < heights.length; current += 1) {
       const layout = lyricFlowLayout(heights, current, settings);
       const now = layout.get(current)!;
@@ -268,7 +268,15 @@ describe('Lyric Flow layout', () => {
     // Going back mirrors it: the current block returns to the preview slot.
     assert.equal(lyricFlowLayout(heights, 1, settings).get(2)!.slot, 1);
     // Settings are clamped and merged.
-    assert.equal(sanitizeLyricFlow({ upcomingSize: 999, currentSize: 60 }).upcomingSize, 60);
+    assert.equal(sanitizeLyricFlow({ upcomingScale: 5 }).upcomingScale, 1);
+    // Settings saved by older versions (sizes and colors) still load: sizes become the scale.
+    assert.ok(Math.abs(sanitizeLyricFlow({ currentSize: 80, upcomingSize: 40, currentColor: '#ff0000' }).upcomingScale - 0.5) < 0.001);
+    assert.ok(Math.abs(mergeLyricFlow({ currentSize: 100, upcomingSize: 60 } as never).upcomingScale - 0.6) < 0.001);
+    assert.equal('currentColor' in sanitizeLyricFlow({ currentColor: '#ff0000' }), false);
+    // Two upcoming lines: both visible below the current one, without overlap.
+    const two = lyricFlowLayout(heights, 0, { ...settings, upcomingLines: 2 });
+    assert.ok(two.get(1)!.opacity > 0 && two.get(2)!.opacity > 0 && two.get(2)!.y >= two.get(1)!.y + heights[1]! * scale);
+    assert.equal(lyricFlowLayout(heights, 0, { ...settings, upcomingLines: 0 }).get(1)!.opacity, 0);
     assert.equal(sanitizeLyricFlow({ easing: 'bounce' }).easing, 'ease-in-out');
     assert.equal(mergeLyricFlow({ duration: 800 }, { upcomingOpacity: 0.3 }).duration, 800);
     assert.equal(mergeLyricFlow({ duration: 800 }, { upcomingOpacity: 0.3 }).upcomingOpacity, 0.3);

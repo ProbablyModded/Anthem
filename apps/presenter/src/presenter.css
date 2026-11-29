@@ -796,3 +796,4 @@ input[type="color"]::-webkit-color-swatch { border: none; border-radius: 5px; }
 .screens-shape label { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--muted); }
 .screens-shape select { width: 140px; }
 .screens-shape em { flex: 1 1 200px; font-style: normal; font-size: 10px; color: var(--muted); line-height: 1.4; }
+.lyric-flow-note { margin: 6px 0 0; color: var(--muted); font-size: 10px; line-height: 1.4; }

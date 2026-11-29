@@ -727,40 +727,26 @@ function LyricFlowControls({
   onChange: (patch: Partial<LyricFlowSettings>) => void;
 }) {
   const settings = mergeLyricFlow(value);
-  const percent = Math.round((settings.upcomingSize / settings.currentSize) * 100);
   return (
     <details className="lyric-flow-controls">
       <summary>Lyric Flow settings</summary>
+      <p className="lyric-flow-note">Fonts, sizes, colors and position come from each slide (its template or text box).</p>
       <div className="lyric-flow-grid">
         <label>
-          Current size
-          <input type="number" min={24} max={200} value={settings.currentSize} onChange={(event) => onChange({ currentSize: Number(event.target.value) })} />
-        </label>
-        <label>
-          Upcoming size ({percent}%)
-          <input type="number" min={12} max={settings.currentSize} value={settings.upcomingSize} onChange={(event) => onChange({ upcomingSize: Number(event.target.value) })} />
-        </label>
-        <label>
-          Current color
-          <span className="lyric-flow-color">
-            <input type="color" value={settings.currentColor || '#ffffff'} onChange={(event) => onChange({ currentColor: event.target.value })} />
-            {settings.currentColor ? <button type="button" onClick={() => onChange({ currentColor: '' })} title="Use the slide's text color">Slide</button> : <small>Slide's</small>}
-          </span>
-        </label>
-        <label>
-          Upcoming color
-          <span className="lyric-flow-color">
-            <input type="color" value={settings.upcomingColor || '#ffffff'} onChange={(event) => onChange({ upcomingColor: event.target.value })} />
-            {settings.upcomingColor ? <button type="button" onClick={() => onChange({ upcomingColor: '' })} title="Use the slide's text color">Slide</button> : <small>Slide's</small>}
-          </span>
-        </label>
-        <label>
-          Current opacity ({Math.round(settings.currentOpacity * 100)}%)
-          <input type="range" min={0.1} max={1} step={0.05} value={settings.currentOpacity} onChange={(event) => onChange({ currentOpacity: Number(event.target.value) })} />
+          Upcoming size ({Math.round(settings.upcomingScale * 100)}%)
+          <input type="range" min={0.3} max={1} step={0.05} value={settings.upcomingScale} onChange={(event) => onChange({ upcomingScale: Number(event.target.value) })} />
         </label>
         <label>
           Upcoming opacity ({Math.round(settings.upcomingOpacity * 100)}%)
           <input type="range" min={0} max={1} step={0.05} value={settings.upcomingOpacity} onChange={(event) => onChange({ upcomingOpacity: Number(event.target.value) })} />
+        </label>
+        <label>
+          Upcoming lines shown
+          <select value={settings.upcomingLines} onChange={(event) => onChange({ upcomingLines: Number(event.target.value) })}>
+            <option value={0}>None</option>
+            <option value={1}>1</option>
+            <option value={2}>2</option>
+          </select>
         </label>
         <label>
           Spacing ({settings.gap}px)
@@ -777,14 +763,6 @@ function LyricFlowControls({
             <option value="ease-out">Ease out</option>
             <option value="ease-in">Ease in</option>
             <option value="linear">Linear</option>
-          </select>
-        </label>
-        <label>
-          Horizontal
-          <select value={settings.horizontalAlign} onChange={(event) => onChange({ horizontalAlign: event.target.value as LyricFlowSettings['horizontalAlign'] })}>
-            <option value="left">Left</option>
-            <option value="center">Center</option>
-            <option value="right">Right</option>
           </select>
         </label>
         <label>
