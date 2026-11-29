@@ -90,6 +90,9 @@ import {
   songItemFromText,
   songItemToText,
   applySlideStyle,
+  resolveContentTemplateId,
+  serviceContentTemplates,
+  CONTENT_TEMPLATE_TYPES,
   serviceSectionsFor,
   countdownStart,
   formatClockDuration,
@@ -461,20 +464,21 @@ export function ServiceEditor() {
 
   const currentItemRef = useRef<ServiceItem | null>(null);
   currentItemRef.current = currentItem;
-  // The Style menu starts on the item's own template, else its type's default.
+  // This service's own content template per item type (services.meta); overrides the defaults.
+  const serviceTemplates = useMemo(() => serviceContentTemplates(service?.meta), [service?.meta]);
+  // The Style menu starts on the template new items of this type get: the service's own, else the default.
   // Picked once per item (after the styles load), so saving or applying never jumps the menu.
   const styleAutoPickRef = useRef('');
   useEffect(() => {
     if (!currentItem || currentItem.type === 'note' || slideStyles.length === 0) return;
-    const pickKey = `${currentItem.id}|${JSON.stringify(defaultTemplates)}`;
+    const pickKey = `${currentItem.id}|${JSON.stringify(defaultTemplates)}|${JSON.stringify(serviceTemplates)}`;
     if (styleAutoPickRef.current === pickKey) return;
     styleAutoPickRef.current = pickKey;
-    const own = typeof currentItem.meta?.contentTemplateId === 'string' ? currentItem.meta.contentTemplateId : '';
-    const preferred = own || defaultTemplates[currentItem.type] || '';
+    const preferred = resolveContentTemplateId(currentItem.type, service?.meta, defaultTemplates) ?? '';
     if (preferred && slideStyles.some((style) => style.id === preferred)) setStyleChoice(preferred);
     setTemplateForm(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentItem?.id, defaultTemplates, slideStyles]);
+  }, [currentItem?.id, defaultTemplates, serviceTemplates, slideStyles]);
   const pastRef = useRef<HistoryEntry[]>([]);
   const futureRef = useRef<HistoryEntry[]>([]);
   const dirtyRef = useRef(false);
@@ -2413,15 +2417,15 @@ export function ServiceEditor() {
           hint: style.kind === 'theme' ? 'theme' : undefined,
           onSelect: () => {
             const source = item.id === currentItemRef.current?.id ? currentItemRef.current : item;
-            void writeItemSlides({ [item.id]: source.slides.map((slide) => applySlideStyle(slide, style)) }, (entry) => ({ ...entry.meta, contentTemplateId: style.id }));
+            void writeItemSlides({ [item.id]: source.slides.map((slide) => applySlideStyle(slide, style)) });
           },
         })),
       },
       {
         label: 'Apply default template',
-        hint: defaultTemplateFor(item)?.name,
-        disabled: !canEdit || item.type === 'note' || item.slides.length === 0 || !defaultTemplateFor(item),
-        onSelect: () => void applyDefaultTemplates([item], false),
+        hint: serviceTemplateFor(item)?.name,
+        disabled: !canEdit || item.type === 'note' || item.slides.length === 0 || !serviceTemplateFor(item),
+        onSelect: () => void reapplyServiceTemplate([item]),
       },
       ...(item.sourceId && (item.type === 'song' || item.type === 'media')
         ? ([{ label: 'Refresh from library', disabled: !canEdit, onSelect: () => void refreshItem(item) }] as ContextMenuEntry[])
@@ -2450,7 +2454,8 @@ export function ServiceEditor() {
   /**
    * Applies a theme or content template to the current slide, every slide in the current item,
    * every item of the same type (song, scripture…) in the service, or every item. Only styling
-   * changes, never the words, and it is one undo step. The item(s) remember the template.
+   * changes, never the words, and it is one undo step. Applied to all items of a type or to the whole
+   * service, it also becomes this service's template (new items use it); a slide or item is just restyled.
    */
   async function applyStyle(styleId: string, scope: StyleScope) {
     const style = findSlideStyle(styleId);
@@ -2488,8 +2493,19 @@ export function ServiceEditor() {
     futureRef.current = [];
     lastHistoryAtRef.current = Date.now();
     setHistoryVersion((value) => value + 1);
-    const failed = await writeItemSlides(after, (entry) => ({ ...entry.meta, contentTemplateId: style.id }));
+    const failed = await writeItemSlides(after);
     if (failed) return;
+    if (scope === 'type' || scope === 'service') {
+      const next = { ...serviceTemplates };
+      if (scope === 'type') next[item.type as TemplateItemType] = style.id;
+      else {
+        for (const type of CONTENT_TEMPLATE_TYPES) {
+          // A theme would replace media items' own pictures, so media keep their template choice then.
+          if (type !== 'media' || style.kind === 'template') next[type] = style.id;
+        }
+      }
+      await saveServiceTemplates(next);
+    }
     const where =
       scope === 'item'
         ? item.title || 'this item'
@@ -2499,65 +2515,70 @@ export function ServiceEditor() {
     notify(`${style.name} applied to ${where}.`, 'success');
   }
 
-  /** The default content template for an item: the type default from Settings (media: templates only). */
-  function defaultTemplateFor(item: ServiceItem): SlideStyle | null {
-    if (item.type === 'note') return null;
-    const id = defaultTemplates[item.type as TemplateItemType];
+  /**
+   * The template an item of this type gets in this service: the service's own choice, else the
+   * default from Settings (media: only a background-free template). Templates aren't stored on items.
+   */
+  function serviceTemplateFor(item: ServiceItem): SlideStyle | null {
+    const id = resolveContentTemplateId(item.type, service?.meta, defaultTemplates);
     const style = id ? findSlideStyle(id) : undefined;
     if (!style) return null;
     return item.type === 'media' && style.kind !== 'template' ? null : style;
   }
 
+  /** Saves this service's own templates per item type (empty = use the defaults everywhere). */
+  async function saveServiceTemplates(next: DefaultContentTemplates) {
+    try {
+      const data = await api<{ service: Service }>(`/api/services/${serviceId}`, { method: 'PATCH', body: { contentTemplates: next } });
+      setService(data.service);
+    } catch (caught) {
+      notify(caught instanceof Error ? caught.message : 'Could not save the service template.', 'error');
+    }
+  }
+
+  /** "Use default": this service stops overriding the default template for a type. */
+  async function resetServiceTemplate(type: TemplateItemType) {
+    const next = { ...serviceTemplates };
+    delete next[type];
+    await saveServiceTemplates(next);
+    const fallback = defaultTemplates[type] ? findSlideStyle(defaultTemplates[type]!) : undefined;
+    notify(
+      fallback
+        ? `New ${templateTypeLabel(type)} in this service use the default, ${fallback.name}. Existing slides keep their look.`
+        : `New ${templateTypeLabel(type)} in this service get no template. Existing slides keep their look.`,
+      'success',
+    );
+  }
+
   /**
-   * Applies default templates as one undo step. `onlyUnstyled` (the whole-service action) leaves
-   * items that already have their own template alone; the item menu resets that one item.
+   * Re-applies the service template (service's own, else the default) to items, as one undo step.
+   * Used by the item menu (one item) and "Re-apply service template" (every item).
    */
-  async function applyDefaultTemplates(targets: ServiceItem[], onlyUnstyled: boolean) {
+  async function reapplyServiceTemplate(targets: ServiceItem[]) {
     const current = currentItemRef.current;
     const before: Record<string, Slide[]> = {};
     const after: Record<string, Slide[]> = {};
-    const templateOf: Record<string, string> = {};
-    const metaBefore: Record<string, ServiceItem['meta']> = {};
-    let kept = 0;
-    let noDefault = 0;
     for (const entry of targets) {
       const live = current && entry.id === current.id ? current : entry;
       if (live.type === 'note' || live.slides.length === 0) continue;
-      if (onlyUnstyled && typeof live.meta?.contentTemplateId === 'string' && live.meta.contentTemplateId) {
-        kept += 1;
-        continue;
-      }
-      const style = defaultTemplateFor(live);
-      if (!style) {
-        noDefault += 1;
-        continue;
-      }
+      const style = serviceTemplateFor(live);
+      if (!style) continue;
       before[live.id] = live.slides;
-      metaBefore[live.id] = live.meta;
       after[live.id] = live.slides.map((slide) => applySlideStyle(slide, style));
-      templateOf[live.id] = style.id;
     }
     const count = Object.keys(after).length;
     if (count === 0) {
-      notify(
-        kept > 0 && noDefault === 0
-          ? 'Every item already has its own template.'
-          : 'No default template applies. Set one with "Make default for…" in the Style menu.',
-        'info',
-      );
+      notify('No template applies. Choose one in the Style menu, or set a default with "Make default for…".', 'info');
       return;
     }
-    pastRef.current.push({ bulk: before, meta: metaBefore });
+    pastRef.current.push({ bulk: before });
     if (pastRef.current.length > 80) pastRef.current.shift();
     futureRef.current = [];
     lastHistoryAtRef.current = Date.now();
     setHistoryVersion((value) => value + 1);
-    const failed = await writeItemSlides(after, (entry) => ({ ...entry.meta, contentTemplateId: templateOf[entry.id] }));
+    const failed = await writeItemSlides(after);
     if (failed) return;
-    notify(
-      `Default template applied to ${count} item${count === 1 ? '' : 's'}${kept > 0 ? `; ${kept} with their own template kept` : ''}.`,
-      'success',
-    );
+    notify(`Service template applied to ${count} item${count === 1 ? '' : 's'}.`, 'success');
   }
 
   /** Saves the current slide's text styling (and optionally its background) as a content template. */
@@ -2581,13 +2602,6 @@ export function ServiceEditor() {
       const data = await api<{ style: { id: string; name: string } }>('/api/themes', { method: 'POST', body: captured });
       await reloadSlideStyles();
       setStyleChoice(data.style.id);
-      // The item it was made from now uses it.
-      if (templateForm.itemType === item.type) {
-        const meta = { ...item.meta, contentTemplateId: data.style.id };
-        setItems((list) => list.map((entry) => (entry.id === item.id ? { ...entry, meta } : entry)));
-        currentItemRef.current = { ...item, meta };
-        scheduleSave();
-      }
       setTemplateForm(null);
       notify(`Saved the template "${data.style.name}".`, 'success');
     } catch (caught) {
@@ -3920,6 +3934,38 @@ export function ServiceEditor() {
                                 Apply
                               </button>
                             </div>
+                            {type ? (
+                              (() => {
+                                const ownId = serviceTemplates[type];
+                                const own = ownId ? findSlideStyle(ownId) : undefined;
+                                const fallback = defaultTemplates[type] ? findSlideStyle(defaultTemplates[type]!) : undefined;
+                                return (
+                                  <div className="tool-menu-row service-template-row" title={`What new ${templateTypeLabel(type)} added to this service start with`}>
+                                    <span className="tool-inline">Service template</span>
+                                    <span className="service-template-value">
+                                      {own ? (
+                                        <>
+                                          <strong>{own.name}</strong>
+                                          <span className="muted"> (overrides default {fallback ? fallback.name : 'none'})</span>
+                                        </>
+                                      ) : fallback ? (
+                                        <>
+                                          <strong>{fallback.name}</strong>
+                                          <span className="muted"> (default for {templateTypeLabel(type)})</span>
+                                        </>
+                                      ) : (
+                                        <span className="muted">None: no default for {templateTypeLabel(type)}</span>
+                                      )}
+                                    </span>
+                                    {own && canEdit ? (
+                                      <button type="button" className="tool-button" onClick={() => void resetServiceTemplate(type)}>
+                                        Use default
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                );
+                              })()
+                            ) : null}
                             {type && canEdit ? (
                               <div className="tool-menu-row">
                                 <button
@@ -3933,10 +3979,10 @@ export function ServiceEditor() {
                                 <button
                                   type="button"
                                   className="tool-button"
-                                  onClick={() => void applyDefaultTemplates(items, true)}
-                                  title="Give every item without its own template the default template for its type (one undo step)"
+                                  onClick={() => void reapplyServiceTemplate(items)}
+                                  title="Restyle every item with this service's template for its type (or the default where the service has none). One undo step."
                                 >
-                                  Apply defaults to this service
+                                  Re-apply service template
                                 </button>
                                 {user?.role === 'admin' && styleChoice ? (
                                   defaultId === styleChoice ? (

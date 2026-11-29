@@ -1266,3 +1266,6 @@ input[type="color"]::-moz-color-swatch { border: none; border-radius: 5px; }
 .section-card.is-drop-target { border-color: rgba(240, 163, 94, 0.55); box-shadow: 0 0 0 1px rgba(240, 163, 94, 0.35); }
 .section-card.drop-end { position: relative; }
 .section-card.drop-end::after { content: ''; position: absolute; left: 12px; right: 12px; bottom: 6px; height: 3px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); pointer-events: none; }
+.service-template-row { flex-wrap: wrap; }
+.service-template-value { font-size: 11px; flex: 1 1 auto; min-width: 0; }
+.service-template-value strong { color: var(--text); }

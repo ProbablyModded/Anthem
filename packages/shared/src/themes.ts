@@ -19,6 +19,24 @@ export function sanitizeDefaultContentTemplates(value: unknown): DefaultContentT
   return output;
 }
 
+/** A service's own template choice per item type (services.meta.contentTemplates); overrides the defaults. */
+export function serviceContentTemplates(meta: Record<string, unknown> | null | undefined): DefaultContentTemplates {
+  return sanitizeDefaultContentTemplates(meta && typeof meta === 'object' ? meta.contentTemplates : undefined);
+}
+
+/**
+ * The content template id for a new (or re-styled) item: the service's own choice for that type,
+ * otherwise the default from Settings. Templates are never stored on items.
+ */
+export function resolveContentTemplateId(
+  type: ServiceItemType,
+  serviceMeta: Record<string, unknown> | null | undefined,
+  defaults: DefaultContentTemplates,
+): string | undefined {
+  if (type === 'note') return undefined;
+  return serviceContentTemplates(serviceMeta)[type] ?? defaults[type];
+}
+
 /**
  * Saved slide styles. A theme sets the background, transition, text placement
  * and text styling. A template is the same thing without a background, so it

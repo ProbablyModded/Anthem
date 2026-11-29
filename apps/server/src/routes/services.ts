@@ -22,6 +22,8 @@ import {
   reflowScriptureSlides,
   songItemMeta,
   applySlideStyle,
+  resolveContentTemplateId,
+  sanitizeDefaultContentTemplates,
   findSlideStyle,
   isBuiltInBackgroundId,
   sanitizeServiceSections,
@@ -121,12 +123,13 @@ function withThemeStyle(slides: Slide[], themeId: string): Slide[] {
 }
 
 /**
- * The content template a new item starts with: the one the request names, otherwise the
- * default for the item's type (Settings). `contentTemplateId: null` asks for none.
+ * The content template a new item starts with: the one the request names, otherwise the service's
+ * own template for the item's type, otherwise the default from Settings. `contentTemplateId: null`
+ * asks for none. Templates are not stored on items.
  */
-function contentTemplateFor(type: ServiceItemType, body: Record<string, unknown>): SlideStyle | null {
+function contentTemplateFor(type: ServiceItemType, body: Record<string, unknown>, serviceMeta?: Record<string, unknown>): SlideStyle | null {
   if (type === 'note' || body.contentTemplateId === null) return null;
-  const id = typeof body.contentTemplateId === 'string' ? body.contentTemplateId : defaultContentTemplates()[type];
+  const id = typeof body.contentTemplateId === 'string' ? body.contentTemplateId : resolveContentTemplateId(type, serviceMeta, defaultContentTemplates());
   return id ? (findSlideStyle(id) ?? null) : null;
 }
 
@@ -798,10 +801,16 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
       updates.push('spotify_playlist_name = ?');
       values.push(typeof body.spotifyPlaylistName === 'string' ? body.spotifyPlaylistName.slice(0, 300) : '');
     }
-    if (body.sections !== undefined) {
-      // Service sections (Pre-Service, Countdown, Service, Post-Service) live in services.meta.
-      const current = serviceById(id);
-      const meta = { ...(current?.meta ?? {}), sections: sanitizeServiceSections(body.sections) };
+    if (body.sections !== undefined || body.contentTemplates !== undefined) {
+      // services.meta holds the service sections (Pre-Service, Countdown, Service, Post-Service) and
+      // the service's own content templates per item type (overriding the defaults in Settings).
+      const meta: Record<string, unknown> = { ...(serviceById(id)?.meta ?? {}) };
+      if (body.sections !== undefined) meta.sections = sanitizeServiceSections(body.sections);
+      if (body.contentTemplates !== undefined) {
+        const templates = sanitizeDefaultContentTemplates(body.contentTemplates);
+        if (Object.keys(templates).length > 0) meta.contentTemplates = templates;
+        else delete meta.contentTemplates;
+      }
       updates.push('meta = ?');
       values.push(JSON.stringify(meta));
     }
@@ -861,7 +870,7 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
     const section = isSection(body.section) ? body.section : 'service';
     const sourceId = typeof body.sourceId === 'string' ? body.sourceId : null;
     const themeId = typeof body.themeId === 'string' ? body.themeId : 'midnight';
-    const contentTemplate = contentTemplateFor(type, body);
+    const contentTemplate = contentTemplateFor(type, body, serviceById(id)?.meta);
     const slides = buildSlidesForNewItem(type, body, sourceId, themeId, contentTemplate);
     if (slides === null) return reply.code(400).send({ error: 'The selected library item was not found.' });
 
@@ -900,7 +909,6 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
         copyright: String(songRow.copyright ?? ''),
       };
     }
-    if (contentTemplate && !(Array.isArray(body.slides) && body.slides.length > 0)) meta = { ...meta, contentTemplateId: contentTemplate.id };
 
     const itemId = randomUUID();
     const now = new Date().toISOString();
@@ -969,8 +977,9 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
       } else {
         return reply.code(400).send({ error: 'Only song and media items can refresh from the library.' });
       }
-      // The regenerated slides keep the item's content template (media: only a background-free template).
-      const template = typeof meta.contentTemplateId === 'string' ? findSlideStyle(meta.contentTemplateId) : undefined;
+      // Regenerated slides get the service's template for this type, else the default (media: only a background-free template).
+      const templateId = resolveContentTemplateId(item.type, serviceById(id)?.meta, defaultContentTemplates());
+      const template = templateId ? findSlideStyle(templateId) : undefined;
       if (template && (item.type !== 'media' || template.kind === 'template')) {
         slides = slides.map((slide) => applySlideStyle(slide, template));
       }
