@@ -129,6 +129,12 @@ Still to do:
 - [x] CCLI fields, copyright footer, usage report/export.
 - [x] PowerPoint/PDF import for sermon slides (PPTX text, PDF images; full visual fidelity needs a native converter).
 - [ ] SongSelect import where the church has a license (blocked on partner API credentials).
+- [ ] Media library organization and search:
+  - Folders (nested), with moving items between folders and bulk actions (move, tag, delete).
+  - Tags on media items, with filtering by tag and type (image, video, audio, PDF).
+  - Search by name, tag and folder so items are easy to find; sorting by name, date added and type.
+  - Organizing tools in both the web media library and the presenter's media bank.
+- [ ] Song library search: search the Songs page by title, lyrics, author and CCLI number.
 
 ## Milestone 4 — Presentation depth
 
