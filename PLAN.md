@@ -162,6 +162,11 @@ Still to do:
   - Show where each person is editing: a colored outline/cursor with their name on the item, slide and text box they have selected.
   - Edits sync live between users with no conflicts or "reload required" banners (CRDT/OT, or fine-grained patches over the existing realtime channel).
   - No Publish step: changes save and go live to presenters in realtime. To decide: with sign-off on, changes wait for approval before reaching presenters; offline presenter caches keep the last version they received and catch up on reconnect.
+- [ ] First-run admin sign-up (replaces the seeded default admin `admin@anthem.local` / `changeme-please`):
+  - On a fresh install (server installer, Docker, or first start with an empty database) there is no default admin account. The first visit to the web app shows a one-time setup page to create the admin: name, email, password with a strength check, and church/organization name, optionally the server time zone and default service time.
+  - The setup page locks itself for good once an admin exists. Existing installs keep their accounts and never see it.
+  - The Windows server installer opens the setup page on first launch.
+  - Security: the setup page (and its API) is only reachable while no admin exists, and ideally only from localhost or with a one-time setup code printed to the server log and shown in the tray app.
 
 ## Milestone 5 — Operations
 
