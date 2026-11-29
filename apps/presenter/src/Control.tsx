@@ -64,6 +64,7 @@ import {
   getTheme,
   setThemeOverrides,
   setSectionColors,
+  mainTextElement,
   slideText,
   BUILT_IN_BACKGROUNDS,
 } from '@anthem/shared';
@@ -1372,6 +1373,86 @@ export function Control() {
     } catch {
       setCached([]);
     }
+  }
+
+  /**
+   * A live fix from the cue deck (Quick edit, background cue). It changes this show right away
+   * (and so the screens), then saves the same change to the server's draft if that slide is
+   * still as it was published, so the next publish keeps it. Never blocks the show.
+   */
+  function editLiveSlide(slideIndex: number, change: (slide: Slide) => Slide, what: string) {
+    const entry = slides[slideIndex];
+    if (!entry || !loaded) return;
+    const target = entry.slide;
+    const targetText = slideText(target);
+    // Arranged songs show copies of a group's slides: change every copy of this slide.
+    const matches = (slide: Slide) => slide.id === target.id || (Boolean(target.sectionId) && slide.sectionId === target.sectionId && slideText(slide) === targetText);
+    setLoaded((current) =>
+      current
+        ? {
+            ...current,
+            snapshot: {
+              ...current.snapshot,
+              items: current.snapshot.items.map((item) => (item.id === entry.itemId ? { ...item, slides: item.slides.map((slide) => (matches(slide) ? change(slide) : slide)) } : item)),
+            },
+          }
+        : current,
+    );
+    const serviceId = loaded.snapshot.service.id;
+    if (!online || !token) {
+      flash(`${what} on screen now. You're offline: make the same change in the editor later.`);
+      return;
+    }
+    void (async () => {
+      try {
+        const data = await serverRequest<{ items: Array<{ id: string; slides: Slide[]; updatedAt: string }> }>(serverUrl, `/api/services/${serviceId}`, token);
+        const item = data.items.find((entry2) => entry2.id === entry.itemId);
+        if (!item || !item.slides.some(matches)) {
+          flash(`${what} on screen now. The editor's copy has changed since publishing, so fix it there too.`);
+          return;
+        }
+        await serverRequest(serverUrl, `/api/services/${serviceId}/items/${item.id}`, token, {
+          method: 'PATCH',
+          body: JSON.stringify({ slides: item.slides.map((slide) => (matches(slide) ? change(slide) : slide)), baseUpdatedAt: item.updatedAt }),
+        });
+        flash(`${what}: on screen now and saved to the service (publish to keep it next time).`);
+      } catch {
+        flash(`${what} on screen now. It couldn't be saved to the server, so fix it in the editor too.`);
+      }
+    })();
+  }
+
+  function quickEditLiveSlide(slideIndex: number, text: string) {
+    const source = slides[slideIndex]?.slide;
+    const element = source ? mainTextElement(source) : null;
+    if (!element) return;
+    const oldText = element.text;
+    editLiveSlide(
+      slideIndex,
+      (slide) => ({
+        ...slide,
+        elements: slide.elements.map((entry) => (entry.type === 'text' && (entry.id === element.id || entry.text === oldText) ? { ...entry, text } : entry)),
+      }),
+      'Text changed',
+    );
+  }
+
+  function backgroundCueLiveSlide(slideIndex: number, mediaId: string | null) {
+    const kind = mediaId ? mediaKinds[mediaId] : undefined;
+    editLiveSlide(
+      slideIndex,
+      (slide) =>
+        mediaId
+          ? { ...slide, inheritBackground: false, background: { type: 'media', mediaId, fit: 'cover', overlayColor: '#000000', overlayOpacity: kind === 'video' ? 0.15 : 0 } }
+          : { ...slide, inheritBackground: true },
+      mediaId ? 'Background cue set' : 'Background carries over',
+    );
+  }
+
+  function sendLightingCue(slideIndex: number) {
+    if (!api || !lightingEnabled) return;
+    void api.sendOsc({ host: lightingHost, port: lightingPort, address: '/anthem/cue', args: [slideIndex] });
+    flash(`Lighting cue ${slideIndex} sent.`);
   }
 
   function flash(message: string) {
@@ -2783,6 +2864,9 @@ export function Control() {
                 onNext={goNext}
                 onBlack={() => setBlack((value) => !value)}
                 onClear={() => setClear((value) => !value)}
+                onQuickEdit={quickEditLiveSlide}
+                onBackgroundCue={backgroundCueLiveSlide}
+                onLightingCue={lightingEnabled ? sendLightingCue : undefined}
                 onTogglePreview={togglePreview}
                 liveTools={liveTools}
                 screenTransition={presentationLayout.screenTransition}

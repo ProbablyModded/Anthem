@@ -47,8 +47,11 @@ export function SlideCanvas({
   zoom = null,
   playMotion = false,
   onScaleChange,
+  onContextMenu,
 }: {
   slide: Slide;
+  /** Right-click on an element (its id) or on the slide itself (null). */
+  onContextMenu?: (event: React.MouseEvent, elementId: string | null) => void;
   selectedIds: string[];
   showGrid?: boolean;
   snapToGrid?: boolean;
@@ -102,6 +105,11 @@ export function SlideCanvas({
   const startInteraction = (event: React.PointerEvent, element: SlideElement, mode: Handle) => {
     event.preventDefault();
     event.stopPropagation();
+    // Right-click selects (for the context menu) but never drags.
+    if (event.button !== 0) {
+      if (!selectedIds.includes(element.id)) onSelect(element.id);
+      return;
+    }
     if (event.shiftKey && mode === 'move') {
       onSelect(element.id, true);
       return;
@@ -260,6 +268,11 @@ export function SlideCanvas({
         onPointerDown={(event) => {
           if (event.target === event.currentTarget) onSelect(null);
         }}
+        onContextMenu={(event) => {
+          if (!onContextMenu) return;
+          const target = (event.target as HTMLElement).closest<HTMLElement>('[data-element-id]');
+          onContextMenu(event, target?.dataset.elementId ?? null);
+        }}
       >
         {smartGuides.x !== null ? (
           <div className="smart-guide vertical" style={{ left: smartGuides.x * scale }} />
@@ -282,6 +295,7 @@ export function SlideCanvas({
           return (
             <div
               key={element.id}
+              data-element-id={element.id}
               className={`canvas-element ${selected ? 'selected' : ''} ${element.locked ? 'locked' : ''}`}
               style={{
                 left: element.x * scale,

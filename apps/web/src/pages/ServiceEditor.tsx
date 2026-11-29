@@ -63,6 +63,8 @@ import type {
   SongArrangement,
   SongGroup,
   DefaultContentTemplates,
+  SlideStyle,
+  TextElement,
 } from '@anthem/shared';
 import {
   createImageElement,
@@ -80,6 +82,8 @@ import {
   songItemFromText,
   songItemToText,
   applySlideStyle,
+  BUILT_IN_BACKGROUNDS,
+  mainTextElement,
   captureSlideStyle,
   isSectionLabelElement,
   positionSectionLabel,
@@ -89,6 +93,7 @@ import {
   slideText,
 } from '@anthem/shared';
 import { api, ApiError, formatDate, formatDateTime, mediaFileUrl, mediaThumbUrl, withBuiltInBackgrounds } from '../api';
+import { useContextMenu, type ContextMenuEntry } from '@anthem/renderer';
 import { useAuth } from '../auth';
 import { Field, Modal, Spinner, useToast } from '../components/ui';
 import { SlideCanvas } from '../editor/SlideCanvas';
@@ -273,6 +278,12 @@ export function ServiceEditor() {
   const { styles: slideStyles, reload: reloadSlideStyles } = useSlideStyles();
   const [styleChoice, setStyleChoice] = useState('midnight');
   const [styleScope, setStyleScope] = useState<StyleScope>('item');
+  const openContextMenu = useContextMenu();
+  // Right-click "Quick edit": one slide's main text in a small dialog.
+  const [quickEdit, setQuickEdit] = useState<{ slideId: string; elementId: string; label: string; text: string } | null>(null);
+  // Right-click "Copy style" / "Paste style" (a slide's look, or one text box's text style).
+  const slideStyleClipboard = useRef<SlideStyle | null>(null);
+  const elementStyleClipboard = useRef<Partial<TextElement> | null>(null);
   // "Save as template" form in the canvas menu.
   const [templateForm, setTemplateForm] = useState<{ name: string; itemType: TemplateItemType; withBackground: boolean } | null>(null);
   const [savingContentTemplate, setSavingContentTemplate] = useState(false);
@@ -383,6 +394,8 @@ export function ServiceEditor() {
     () => currentItem?.slides.find((slide) => slide.id === selectedSlideId) ?? currentItem?.slides[0] ?? null,
     [currentItem, selectedSlideId],
   );
+  const currentSlideRef = useRef<Slide | null>(null);
+  currentSlideRef.current = currentSlide;
   const selectedElement = useMemo(
     () => currentSlide?.elements.find((element) => element.id === selectedElementId) ?? null,
     [currentSlide, selectedElementId],
@@ -1533,6 +1546,354 @@ export function ServiceEditor() {
     void applyStyle(themeId, 'slide');
   }
 
+  /* ------------------------------------------------------------------ right-click menus */
+  // Menu actions run after a re-render (the menu stays open), so they work on ids and the
+  // current-item ref, never on values captured when the menu opened.
+
+  function editSlideById(slideId: string, change: (slide: Slide) => Slide) {
+    const item = currentItemRef.current;
+    if (!item || !canEdit || !item.slides.some((slide) => slide.id === slideId)) return;
+    applySlides(item.slides.map((slide) => (slide.id === slideId ? change(slide) : slide)));
+  }
+
+  function editElementById(slideId: string, elementId: string, change: (elements: SlideElement[], index: number) => SlideElement[]) {
+    editSlideById(slideId, (slide) => {
+      const index = slide.elements.findIndex((element) => element.id === elementId);
+      return index < 0 ? slide : { ...slide, elements: change(slide.elements.slice(), index) };
+    });
+  }
+
+  function slideById(slideId: string) {
+    return currentItemRef.current?.slides.find((slide) => slide.id === slideId) ?? null;
+  }
+
+  function openQuickEdit(slideId: string, elementId?: string) {
+    const slide = slideById(slideId);
+    if (!slide) return;
+    const element =
+      (elementId ? slide.elements.find((entry): entry is TextElement => entry.id === elementId && entry.type === 'text') : null) ?? mainTextElement(slide);
+    if (!element) {
+      notify('This slide has no text to edit.', 'info');
+      return;
+    }
+    setQuickEdit({ slideId, elementId: element.id, label: slide.label || 'Slide', text: element.text });
+  }
+
+  function saveQuickEdit() {
+    if (!quickEdit) return;
+    editElementById(quickEdit.slideId, quickEdit.elementId, (elements, index) => {
+      elements[index] = { ...(elements[index] as TextElement), text: quickEdit.text };
+      return elements;
+    });
+    setQuickEdit(null);
+  }
+
+  /** "Add cue" for a slide: background changes (built-in library, media library, carry over). */
+  function cueMenu(slideId: string): ContextMenuEntry[] {
+    const setBackground = (mediaId: string, kind: 'image' | 'video') =>
+      editSlideById(slideId, (slide) => ({
+        ...slide,
+        inheritBackground: false,
+        background: { type: 'media', mediaId, fit: 'cover', overlayColor: '#000000', overlayOpacity: kind === 'video' ? 0.15 : 0 },
+      }));
+    const builtIn = (kind: 'image' | 'video') =>
+      BUILT_IN_BACKGROUNDS.filter((background) => background.kind === kind).map((background) => ({
+        label: background.name,
+        icon: <img src={mediaThumbUrl(background.id)} alt="" style={{ width: 16, height: 9, objectFit: 'cover', borderRadius: 2 }} />,
+        onSelect: () => setBackground(background.id, background.kind),
+      }));
+    const slide = slideById(slideId);
+    return [
+      { heading: 'Background cue' },
+      { label: 'Built-in motion', submenu: builtIn('video') },
+      { label: 'Built-in images', submenu: builtIn('image') },
+      {
+        label: 'From the media library…',
+        onSelect: () => {
+          setSelectedSlideId(slideId);
+          setPicker('background');
+        },
+      },
+      {
+        label: 'Carry over the previous background',
+        checked: Boolean(slide && slideInheritsBackground(slide)),
+        onSelect: () => editSlideById(slideId, (entry) => ({ ...entry, inheritBackground: true })),
+      },
+      'separator',
+      { heading: 'Lighting' },
+      {
+        label: 'Sent automatically: /anthem/cue + slide number',
+        hint: 'OSC',
+        disabled: true,
+      },
+    ];
+  }
+
+  function slideMenu(slideId: string): ContextMenuEntry[] {
+    const item = currentItemRef.current;
+    const slide = slideById(slideId);
+    if (!item || !slide) return [];
+    const index = item.slides.findIndex((entry) => entry.id === slideId);
+    const templates = slideStyles.filter((style) => style.kind === 'template' || style.itemType);
+    const transition = (value: Slide['transition'], label: string): ContextMenuEntry => ({
+      label,
+      checked: slide.transition === value,
+      onSelect: () => editSlideById(slideId, (entry) => ({ ...entry, transition: value })),
+    });
+    return [
+      { label: 'Quick edit…', hint: 'text', disabled: !canEdit, onSelect: () => openQuickEdit(slideId) },
+      { label: 'Add cue', disabled: !canEdit, submenu: cueMenu(slideId) },
+      'separator',
+      {
+        label: 'Apply content template',
+        disabled: !canEdit || templates.length === 0,
+        submenu: templates.map((style) => ({
+          label: style.name,
+          onSelect: () => editSlideById(slideId, (entry) => applySlideStyle(entry, style)),
+        })),
+      },
+      {
+        label: 'Transition',
+        disabled: !canEdit,
+        submenu: [transition('fade', 'Fade'), transition('cut', 'Cut'), transition('slide', 'Slide'), transition('zoom', 'Zoom')],
+      },
+      {
+        label: 'Copy style',
+        onSelect: () => {
+          const captured = captureSlideStyle(slide, { name: 'Copied style', includeBackground: true });
+          slideStyleClipboard.current = captured ? { ...captured, id: 'clipboard' } : null;
+          notify(captured ? 'Slide style copied.' : 'This slide has no text style to copy.', captured ? 'success' : 'info');
+        },
+      },
+      {
+        label: 'Paste style',
+        disabled: !canEdit || !slideStyleClipboard.current,
+        onSelect: () => {
+          const style = slideStyleClipboard.current;
+          if (style) editSlideById(slideId, (entry) => applySlideStyle(entry, style));
+        },
+      },
+      'separator',
+      {
+        label: 'Duplicate slide',
+        disabled: !canEdit,
+        onSelect: () => {
+          const current = currentItemRef.current;
+          const source = current?.slides.find((entry) => entry.id === slideId);
+          if (!current || !source) return;
+          const copy = cloneSlide(source);
+          const at = current.slides.findIndex((entry) => entry.id === slideId);
+          const next = current.slides.slice();
+          next.splice(at + 1, 0, copy);
+          applySlides(next);
+          setSelectedSlideId(copy.id);
+        },
+      },
+      {
+        label: 'Delete slide',
+        danger: true,
+        disabled: !canEdit || item.slides.length <= 1,
+        confirm: `Delete slide ${index + 1}${slide.label ? ` (${slide.label})` : ''}?`,
+        onSelect: () => {
+          const current = currentItemRef.current;
+          if (!current || current.slides.length <= 1) return;
+          const at = current.slides.findIndex((entry) => entry.id === slideId);
+          const next = current.slides.filter((entry) => entry.id !== slideId);
+          applySlides(next);
+          setSelectedSlideId(next[Math.min(at, next.length - 1)]?.id ?? null);
+          setSelectedElementId(null);
+        },
+      },
+    ];
+  }
+
+  function elementMenu(slideId: string, elementId: string): ContextMenuEntry[] {
+    const slide = slideById(slideId);
+    const element = slide?.elements.find((entry) => entry.id === elementId);
+    if (!slide || !element) return [];
+    const last = slide.elements.length - 1;
+    const at = slide.elements.findIndex((entry) => entry.id === elementId);
+    const reorder = (to: number) =>
+      editElementById(slideId, elementId, (elements, index) => {
+        const [moved] = elements.splice(index, 1);
+        elements.splice(Math.max(0, Math.min(elements.length, to)), 0, moved!);
+        return elements;
+      });
+    const place = (patch: Partial<SlideElement>) =>
+      editElementById(slideId, elementId, (elements, index) => {
+        elements[index] = { ...elements[index]!, ...patch } as SlideElement;
+        return elements;
+      });
+    const textStyleKeys = ['fontFamily', 'fontSize', 'fontWeight', 'italic', 'underline', 'color', 'align', 'verticalAlign', 'lineHeight', 'letterSpacing', 'outlineWidth', 'outlineColor', 'shadow', 'padding', 'backgroundColor', 'borderRadius'] as const;
+    return [
+      ...(element.type === 'text'
+        ? ([{ label: 'Quick edit…', disabled: !canEdit, onSelect: () => openQuickEdit(slideId, elementId) }, 'separator'] as ContextMenuEntry[])
+        : []),
+      {
+        label: 'Arrange',
+        disabled: !canEdit || element.locked,
+        submenu: [
+          { label: 'Bring to front', disabled: at === last, onSelect: () => reorder(last) },
+          { label: 'Bring forward', disabled: at === last, onSelect: () => reorder(at + 1) },
+          { label: 'Send backward', disabled: at === 0, onSelect: () => reorder(at - 1) },
+          { label: 'Send to back', disabled: at === 0, onSelect: () => reorder(0) },
+        ],
+      },
+      {
+        label: 'Align on slide',
+        disabled: !canEdit || element.locked,
+        submenu: [
+          { label: 'Left', onSelect: () => place({ x: 0 }) },
+          { label: 'Center', onSelect: () => place({ x: Math.round((1920 - element.width) / 2) }) },
+          { label: 'Right', onSelect: () => place({ x: 1920 - element.width }) },
+          'separator',
+          { label: 'Top', onSelect: () => place({ y: 0 }) },
+          { label: 'Middle', onSelect: () => place({ y: Math.round((1080 - element.height) / 2) }) },
+          { label: 'Bottom', onSelect: () => place({ y: 1080 - element.height }) },
+        ],
+      },
+      ...(element.type === 'text'
+        ? ([
+            {
+              label: 'Copy text style',
+              onSelect: () => {
+                elementStyleClipboard.current = Object.fromEntries(textStyleKeys.map((key) => [key, element[key]])) as Partial<TextElement>;
+                notify('Text style copied.', 'success');
+              },
+            },
+            {
+              label: 'Paste text style',
+              disabled: !canEdit || !elementStyleClipboard.current,
+              onSelect: () => elementStyleClipboard.current && place(elementStyleClipboard.current as Partial<SlideElement>),
+            },
+          ] as ContextMenuEntry[])
+        : []),
+      'separator',
+      { label: element.locked ? 'Unlock' : 'Lock', disabled: !canEdit, onSelect: () => place({ locked: !element.locked }) },
+      {
+        label: 'Duplicate',
+        disabled: !canEdit,
+        onSelect: () =>
+          editElementById(slideId, elementId, (elements, index) => {
+            elements.splice(index + 1, 0, { ...elements[index]!, id: newId(), x: elements[index]!.x + 30, y: elements[index]!.y + 30 });
+            return elements;
+          }),
+      },
+      {
+        label: 'Delete',
+        danger: true,
+        disabled: !canEdit || element.locked,
+        onSelect: () => {
+          editElementById(slideId, elementId, (elements, index) => {
+            elements.splice(index, 1);
+            return elements;
+          });
+          setSelectedElementId(null);
+        },
+      },
+    ];
+  }
+
+  async function patchItem(item: ServiceItem, body: Record<string, unknown>) {
+    try {
+      const data = await api<{ item: ServiceItem; service: Service }>(`/api/services/${serviceId}/items/${item.id}`, {
+        method: 'PATCH',
+        body: { ...body, baseUpdatedAt: item.updatedAt },
+      });
+      setItems((list) => list.map((entry) => (entry.id === data.item.id ? data.item : entry)));
+      setService(data.service);
+    } catch (caught) {
+      notify(caught instanceof Error ? caught.message : 'Could not update the item.', 'error');
+    }
+  }
+
+  function itemMenu(item: ServiceItem): ContextMenuEntry[] {
+    const isCurrent = item.id === currentItemRef.current?.id;
+    const sections: Array<[ServiceItem['section'], string]> = [
+      ['pre', 'Pre-service'],
+      ['warmup', 'Countdown / warm-up'],
+      ['service', 'Service'],
+      ['post', 'Post-service'],
+    ];
+    const templates = slideStyles.filter((style) => style.kind === 'template' || style.itemType === item.type || style.kind === 'theme');
+    return [
+      {
+        label: 'Rename…',
+        disabled: !canEdit,
+        onSelect: () => {
+          const title = window.prompt('Item name', item.title)?.trim();
+          if (!title || title === item.title) return;
+          if (isCurrent) updateItemFields({ title });
+          else void patchItem(item, { title });
+        },
+      },
+      {
+        label: 'Duplicate',
+        disabled: !canEdit,
+        onSelect: async () => {
+          try {
+            const source = item.id === currentItemRef.current?.id ? currentItemRef.current : item;
+            const data = await api<{ item: ServiceItem; service: Service }>(`/api/services/${serviceId}/items`, {
+              method: 'POST',
+              body: { type: source.type, title: `${source.title} (copy)`, sourceId: source.sourceId, section: source.section, slides: source.slides, meta: source.meta, contentTemplateId: null },
+            });
+            setItems((list) => sortItems([...list, data.item]));
+            setService(data.service);
+            notify(`Duplicated ${source.title}. The copy is at the end of its section.`, 'success');
+          } catch (caught) {
+            notify(caught instanceof Error ? caught.message : 'Could not duplicate the item.', 'error');
+          }
+        },
+      },
+      {
+        label: 'Move to section',
+        disabled: !canEdit,
+        submenu: sections.map(([value, label]) => ({
+          label,
+          checked: item.section === value,
+          onSelect: () => {
+            if (item.section === value) return;
+            if (isCurrent) updateItemFields({ section: value });
+            else void patchItem(item, { section: value });
+          },
+        })),
+      },
+      {
+        label: 'Apply style to every slide',
+        disabled: !canEdit || item.type === 'note' || templates.length === 0,
+        submenu: templates.map((style) => ({
+          label: style.name,
+          hint: style.kind === 'theme' ? 'theme' : undefined,
+          onSelect: () => {
+            const source = item.id === currentItemRef.current?.id ? currentItemRef.current : item;
+            void writeItemSlides({ [item.id]: source.slides.map((slide) => applySlideStyle(slide, style)) }, (entry) => ({ ...entry.meta, contentTemplateId: style.id }));
+          },
+        })),
+      },
+      ...(item.sourceId && (item.type === 'song' || item.type === 'media')
+        ? ([{ label: 'Refresh from library', disabled: !canEdit, onSelect: () => void refreshItem(item) }] as ContextMenuEntry[])
+        : []),
+      'separator',
+      { label: 'Remove from service', danger: true, disabled: !canEdit, onSelect: () => void removeItem(item) },
+    ];
+  }
+
+  function mediaMenu(media: Media): ContextMenuEntry[] {
+    const slideId = currentSlideRef.current?.id;
+    return [
+      {
+        label: 'Set as background for this slide',
+        disabled: !canEdit || !slideId,
+        onSelect: () =>
+          slideId &&
+          editSlideById(slideId, (slide) => ({ ...slide, inheritBackground: false, background: backgroundForMedia(media) })),
+      },
+      { label: 'Set as background for this item', disabled: !canEdit || !currentItemRef.current, onSelect: () => setItemBackground(backgroundForMedia(media)) },
+      'separator',
+      { label: 'Preview', onSelect: () => window.open(mediaFileUrl(media.id), '_blank', 'noopener') },
+    ];
+  }
+
   /**
    * Applies a theme or content template to the current slide, every slide in the current item,
    * every item of the same type (song, scripture…) in the service, or every item. Only styling
@@ -2562,6 +2923,7 @@ export function ServiceEditor() {
                   <div
                     className="media-bank-card"
                     key={item.id}
+                    onContextMenu={(event) => openContextMenu(event, () => mediaMenu(item))}
                     draggable
                     onDragStart={(event) => {
                       event.dataTransfer.setData('application/x-anthem-media', item.id);
@@ -2594,6 +2956,7 @@ export function ServiceEditor() {
                 <div
                   className={item.id === currentItem?.id ? 'item-row active' : 'item-row'}
                   key={item.id}
+                  onContextMenu={(event) => openContextMenu(event, () => itemMenu(item))}
                   onDragOver={(event) => {
                     if (event.dataTransfer.types.includes('application/x-anthem-media')) event.preventDefault();
                   }}
@@ -3108,6 +3471,13 @@ export function ServiceEditor() {
                     {currentSlide ? (
                       <SlideCanvas
                         slide={displaySlide(currentSlide)}
+                        onContextMenu={(event, elementId) => {
+                          const slideId = currentSlide.id;
+                          if (elementId) {
+                            setSelectedElementId(elementId);
+                            openContextMenu(event, () => elementMenu(slideId, elementId));
+                          } else openContextMenu(event, () => slideMenu(slideId));
+                        }}
                         selectedIds={selectedElementIds}
                         showGrid={showGrid}
                         snapToGrid={snapToGrid}
@@ -3193,6 +3563,11 @@ export function ServiceEditor() {
                     onDelete={deleteSlide}
                     onMove={moveSlide}
                     onDropMedia={handleFilmstripDrop}
+                    onSlideContextMenu={(event, slideId) => {
+                      setSelectedSlideId(slideId);
+                      setSelectedElementId(null);
+                      openContextMenu(event, () => slideMenu(slideId));
+                    }}
                     resolveMedia={resolveMedia}
                     resolveMediaKind={resolveMediaKind}
                   />
@@ -3291,6 +3666,36 @@ export function ServiceEditor() {
           setHistoryVersion((value) => value + 1);
         }}
       />
+
+      <Modal
+        open={Boolean(quickEdit)}
+        title={quickEdit ? `Quick edit: ${quickEdit.label}` : 'Quick edit'}
+        onClose={() => setQuickEdit(null)}
+        footer={
+          <>
+            <button type="button" className="button ghost" onClick={() => setQuickEdit(null)}>Cancel</button>
+            <button type="button" className="button primary" onClick={saveQuickEdit}>Save</button>
+          </>
+        }
+      >
+        {quickEdit ? (
+          <textarea
+            className="quick-edit-text"
+            value={quickEdit.text}
+            autoFocus
+            rows={Math.min(12, Math.max(3, quickEdit.text.split(String.fromCharCode(10)).length + 1))}
+            onChange={(event) => setQuickEdit({ ...quickEdit, text: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                event.preventDefault();
+                saveQuickEdit();
+              }
+            }}
+            aria-label="Slide text"
+          />
+        ) : null}
+        <p className="muted" style={{ fontSize: 11, margin: '6px 0 0' }}>Ctrl+Enter saves. Changes reach the booth when you publish.</p>
+      </Modal>
 
       <MediaPicker
         open={Boolean(picker)}

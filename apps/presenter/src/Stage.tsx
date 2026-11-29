@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Circle } from 'lucide-react';
 import type { PresentationState } from '@anthem/shared';
-import { mergeLyricFlow, resolveTemplateVariables, slideText } from '@anthem/shared';
+import { lyricFlowText, mergeLyricFlow, resolveTemplateVariables, slideText } from '@anthem/shared';
 import { LyricFlowView } from '@anthem/renderer';
 import { LyricScroll } from './LyricScroll';
 
@@ -102,7 +102,7 @@ export function StageDisplay({ state, now }: { state: PresentationState; now: Da
             <LyricFlowView
               blocks={state.slides.map((entry, position) => ({
                 key: String(position),
-                text: resolveTemplateVariables(slideText(entry.slide), variables) || (entry.itemId !== state.slides[position - 1]?.itemId ? entry.itemTitle : ''),
+                text: resolveTemplateVariables(lyricFlowText(entry.slide), variables) || (entry.itemId !== state.slides[position - 1]?.itemId ? entry.itemTitle : ''),
               }))}
               current={state.index}
               settings={mergeLyricFlow(state.layout?.lyricFlow, state.slides[state.index]?.slide.lyricFlow, { currentColor: '', upcomingColor: '' })}

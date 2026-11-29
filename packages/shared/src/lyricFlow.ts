@@ -1,3 +1,6 @@
+import type { Slide } from './types.js';
+import { mainTextElement } from './themes.js';
+
 /**
  * Lyric Flow: a slide-change mode for lyrics. Two blocks are on screen at once: the current
  * lyrics on top at full size, the upcoming lyrics just below, smaller and dimmer. Advancing
@@ -136,4 +139,14 @@ export function lyricFlowLayout(
 /** CSS/Web Animations easing for a setting. */
 export function lyricFlowEasing(easing: LyricFlowEasing): string {
   return easing === 'ease-in-out' ? 'cubic-bezier(0.45, 0, 0.25, 1)' : easing;
+}
+
+/**
+ * The words Lyric Flow shows for a slide: the lyrics only. Section labels ("VERSE 1", the
+ * scripture reference) are never shown in Lyric Flow, whatever the slide's label setting or
+ * corner; normal Transition/Cut slides keep them.
+ */
+export function lyricFlowText(slide: Slide): string {
+  // The largest text box that isn't the section label: the lyrics themselves.
+  return mainTextElement(slide)?.text ?? '';
 }

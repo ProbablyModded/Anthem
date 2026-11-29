@@ -1213,3 +1213,4 @@ input[type="color"]::-moz-color-swatch { border: none; border-radius: 5px; }
 .section-color-swatches button.active, .section-color-swatches button:hover { border-color: #fff; }
 .section-color-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .section-color-row label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.quick-edit-text { width: 100%; font-size: 15px; line-height: 1.4; font-family: inherit; }

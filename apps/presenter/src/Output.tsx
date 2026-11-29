@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { MediaKind, PresentationState } from '@anthem/shared';
-import { mainTextElement, mergeLyricFlow, resolveTemplateVariables, slideText } from '@anthem/shared';
+import { lyricFlowText, mainTextElement, mergeLyricFlow, resolveTemplateVariables, slideText } from '@anthem/shared';
 import { LyricFlowView, MediaPlaybackProvider, SlideBackgroundView, SlideView, type LyricFlowBlock } from '@anthem/renderer';
 import { FontFaceStyles } from './FontFaceStyles';
 import { LyricScroll, type LyricBlock } from './LyricScroll';
@@ -278,7 +278,7 @@ export function OutputView() {
     state.slides.forEach((entry, position) => {
       if (entry.itemId !== currentSlide.itemId) return;
       if (position === state.index) current = blocks.length;
-      blocks.push({ key: String(position), text: resolveTemplateVariables(slideText(entry.slide), variables) });
+      blocks.push({ key: String(position), text: resolveTemplateVariables(lyricFlowText(entry.slide), variables) });
     });
     const textElement = mainTextElement(currentSlide.slide);
     return {

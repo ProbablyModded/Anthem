@@ -285,3 +285,19 @@ describe('Lyric Flow layout', () => {
     assert.equal(off.lyricFlow, undefined);
   });
 });
+
+describe('Lyric Flow text', () => {
+  it('shows lyrics only, never the section label', async () => {
+    const { lyricFlowText } = await import('./lyricFlow.js');
+    const slides = createSlidesFromSong(song);
+    for (const slide of slides) {
+      const text = lyricFlowText(slide);
+      assert.ok(!/verse 1|chorus/i.test(text.split('\n').filter((line) => line.trim().toUpperCase() === line.trim() && line.trim().length < 20).join(' ')), text);
+      assert.ok(!text.toUpperCase().startsWith(slide.label.toUpperCase()), text);
+    }
+    assert.equal(lyricFlowText(slides[0]!), 'For Jesus is my Savior\nHe paid my debt on Calvary’s mountain');
+    // Also when the label is pinned to a corner or the slide's label text was edited.
+    const pinned = { ...slides[0]!, labelPosition: 'bottom-right' as const, label: 'Verse One' };
+    assert.equal(lyricFlowText(pinned), 'For Jesus is my Savior\nHe paid my debt on Calvary’s mountain');
+  });
+});

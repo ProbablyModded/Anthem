@@ -14,8 +14,8 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { MediaKind, PresenterSlide } from '@anthem/shared';
-import { DEFAULT_LYRIC_FLOW, groupColor, mergeLyricFlow, slideText, type LyricFlowSettings } from '@anthem/shared';
-import { SlideView } from '@anthem/renderer';
+import { BUILT_IN_BACKGROUNDS, DEFAULT_LYRIC_FLOW, groupColor, mainTextElement, mergeLyricFlow, slideText, type LyricFlowSettings, type Slide } from '@anthem/shared';
+import { SlideView, useContextMenu, type ContextMenuEntry } from '@anthem/renderer';
 import { LogoScreen } from './Output';
 
 const ZOOM_MIN = 140;
@@ -79,6 +79,9 @@ export function FlowWorkspace({
   onClear,
   onLogoScreen,
   onCustomizeLogo,
+  onQuickEdit,
+  onBackgroundCue,
+  onLightingCue,
   showPreview,
   onTogglePreview,
   liveTools,
@@ -108,6 +111,12 @@ export function FlowWorkspace({
   onClear: () => void;
   onLogoScreen: () => void;
   onCustomizeLogo: () => void;
+  /** Right-click → Quick edit: fix a word on a slide during the show. */
+  onQuickEdit?: (index: number, text: string) => void;
+  /** Right-click → Add cue → background (a built-in background id, or null to carry over). */
+  onBackgroundCue?: (index: number, mediaId: string | null) => void;
+  /** Right-click → send this slide's lighting cue now (only when lighting cues are on). */
+  onLightingCue?: (index: number) => void;
   showPreview: boolean;
   onTogglePreview: () => void;
   /** Live tools (quick screen, lower third, Next Verse, video…) always in reach. */
@@ -133,6 +142,43 @@ export function FlowWorkspace({
   });
   const [zoom, setZoom] = useState<number>(readZoom);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const openMenu = useContextMenu();
+  const [quickEdit, setQuickEdit] = useState<{ index: number; text: string; label: string } | null>(null);
+
+  function cueMenu(slideIndex: number, slide: Slide): ContextMenuEntry[] {
+    const text = mainTextElement(slide)?.text;
+    const builtIn = (kind: 'image' | 'video'): ContextMenuEntry[] =>
+      BUILT_IN_BACKGROUNDS.filter((background) => background.kind === kind).map((background) => ({
+        label: background.name,
+        onSelect: () => onBackgroundCue?.(slideIndex, background.id),
+      }));
+    return [
+      { label: live ? 'Go to this slide (on air)' : 'Select this slide', onSelect: () => onSelect(slideIndex) },
+      {
+        label: 'Quick edit…',
+        disabled: !onQuickEdit || text === undefined,
+        onSelect: () => setQuickEdit({ index: slideIndex, text: text ?? '', label: slide.label || `Slide ${slideIndex + 1}` }),
+      },
+      {
+        label: 'Add cue',
+        submenu: [
+          { heading: 'Background' },
+          { label: 'Built-in motion', disabled: !onBackgroundCue, submenu: builtIn('video') },
+          { label: 'Built-in images', disabled: !onBackgroundCue, submenu: builtIn('image') },
+          { label: 'Carry over the previous background', disabled: !onBackgroundCue, onSelect: () => onBackgroundCue?.(slideIndex, null) },
+          'separator',
+          { heading: 'Lighting (OSC)' },
+          onLightingCue
+            ? { label: 'Send this slide\'s lighting cue now', hint: `/anthem/cue ${slideIndex}`, onSelect: () => onLightingCue(slideIndex) }
+            : { label: 'Lighting cues are off (Settings → Lighting)', disabled: true },
+        ],
+      },
+      'separator',
+      { label: clear ? 'Show lyrics' : 'Clear lyrics', checked: clear, onSelect: onClear },
+      { label: logoScreen ? 'Hide logo screen' : 'Logo screen', checked: logoScreen, onSelect: onLogoScreen },
+      { label: black ? 'Leave black' : 'Black screen', checked: black, onSelect: onBlack },
+    ];
+  }
 
   function changeZoom(value: number) {
     const next = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(value)));
@@ -371,6 +417,7 @@ export function FlowWorkspace({
                           className={`cue-slide ${active ? 'active' : ''}`}
                           data-flow-active={active ? 'true' : 'false'}
                           onClick={() => onSelect(entry.index)}
+                          onContextMenu={(event) => openMenu(event, () => cueMenu(entry.index, entry.slide))}
                           aria-label={`Show ${group.title}: ${entry.slide.label}`}
                         >
                           <span className="cue-slide-screen">
@@ -414,6 +461,7 @@ export function FlowWorkspace({
                           type="button"
                           key={`${group.itemId}-${entry.slide.id}`}
                           className={`cue-lyric-row ${active ? 'active' : ''}`}
+                          onContextMenu={(event) => openMenu(event, () => cueMenu(entry.index, entry.slide))}
                           data-flow-active={active ? 'true' : 'false'}
                           onClick={() => onSelect(entry.index)}
                         >
@@ -595,6 +643,42 @@ export function FlowWorkspace({
             <span><Music2 size={12} /> {current?.itemType === 'song' ? 'Song item' : current?.itemType || 'Service'}</span>
           </div>
         </aside>
+      ) : null}
+      {quickEdit ? (
+        <div className="cue-quick-edit" role="dialog" aria-label={`Quick edit ${quickEdit.label}`}>
+          <strong>Quick edit · {quickEdit.label}</strong>
+          <textarea
+            value={quickEdit.text}
+            autoFocus
+            rows={Math.min(10, Math.max(3, quickEdit.text.split(String.fromCharCode(10)).length + 1))}
+            onChange={(event) => setQuickEdit({ ...quickEdit, text: event.target.value })}
+            onKeyDown={(event) => {
+              // Keep the show's keyboard shortcuts (B, C, G, arrows…) out of the text box.
+              event.stopPropagation();
+              if (event.key === 'Escape') setQuickEdit(null);
+              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                event.preventDefault();
+                onQuickEdit?.(quickEdit.index, quickEdit.text);
+                setQuickEdit(null);
+              }
+            }}
+            aria-label="Slide text"
+          />
+          <div className="cue-quick-edit-actions">
+            <span>Ctrl+Enter saves · Esc cancels</span>
+            <button type="button" className="p-button ghost" onClick={() => setQuickEdit(null)}>Cancel</button>
+            <button
+              type="button"
+              className="p-button primary"
+              onClick={() => {
+                onQuickEdit?.(quickEdit.index, quickEdit.text);
+                setQuickEdit(null);
+              }}
+            >
+              Save
+            </button>
+          </div>
+        </div>
       ) : null}
     </div>
   );

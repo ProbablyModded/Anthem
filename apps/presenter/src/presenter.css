@@ -724,3 +724,9 @@ input[type="color"]::-webkit-color-swatch { border: none; border-radius: 5px; }
 .lyric-flow-color input[type="color"] { width: 30px; height: 24px; }
 .lyric-flow-color button, .lyric-flow-reset { border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
 .lyric-flow-reset { grid-column: 1 / -1; justify-self: start; }
+
+/* Cue deck quick edit (right-click → Quick edit) */
+.cue-quick-edit { position: fixed; z-index: 2500; left: 50%; top: 18%; transform: translateX(-50%); width: min(560px, 90vw); display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 12px; background: var(--panel-2, #151a24); border: 1px solid var(--border); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55); }
+.cue-quick-edit textarea { width: 100%; font: inherit; font-size: 15px; line-height: 1.4; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); padding: 8px 10px; resize: vertical; }
+.cue-quick-edit-actions { display: flex; align-items: center; gap: 8px; }
+.cue-quick-edit-actions span { flex: 1; font-size: 11px; color: var(--muted); }

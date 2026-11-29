@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, RequireAuth, useAuth } from './auth';
 import { ToastProvider } from './components/ui';
 import { SectionColorsProvider } from './sectionColors';
+import { ContextMenuProvider } from '@anthem/renderer';
 import { FontFaces } from './fonts';
 import { Shell } from './components/Shell';
 import { Login } from './pages/Login';
@@ -32,6 +33,7 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         <ToastProvider>
+          <ContextMenuProvider>
           <SectionColorsProvider>
           <FontFaces />
           <Routes>
@@ -116,6 +118,7 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
           </SectionColorsProvider>
+          </ContextMenuProvider>
         </ToastProvider>
       </AuthProvider>
     </BrowserRouter>

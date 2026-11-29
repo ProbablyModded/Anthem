@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ContextMenuProvider } from '@anthem/renderer';
 import { Control } from './Control';
 import { OutputView } from './Output';
 import { StageView } from './Stage';
@@ -21,7 +22,12 @@ function App() {
   if (mode === 'stage') return <StageView />;
   if (mode === 'webstage') return <WebStage />;
   if (mode === 'webremote') return <WebRemote />;
-  return <Control />;
+  // The control window has right-click menus (cue deck); outputs and stages never do.
+  return (
+    <ContextMenuProvider>
+      <Control />
+    </ContextMenuProvider>
+  );
 }
 
 createRoot(document.getElementById('root')!).render(

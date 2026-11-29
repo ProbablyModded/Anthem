@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { ChevronLeft, ChevronRight, Copy, Plus, Trash2 } from 'lucide-react';
 import type { MediaKind, Slide } from '@anthem/shared';
 import { SlideThumbnail } from '@anthem/renderer';
@@ -33,6 +33,7 @@ export function Filmstrip({
   onDropMedia,
   resolveMedia,
   resolveMediaKind,
+  onSlideContextMenu,
 }: {
   slides: Slide[];
   /** Per slide: 'cue' starts a new background, 'inherited' carries the current one. */
@@ -47,6 +48,7 @@ export function Filmstrip({
   onDropMedia?: (slideId: string, mediaId: string) => void;
   resolveMedia: (id: string) => string | undefined;
   resolveMediaKind: (id: string) => MediaKind | undefined;
+  onSlideContextMenu?: (event: ReactMouseEvent, slideId: string) => void;
 }) {
   // Re-renders when section colors change; right-click a section label to recolor it.
   const sectionColors = useSectionColors();
@@ -134,6 +136,7 @@ export function Filmstrip({
             <div
               className="filmstrip-item"
               key={slide.id}
+              onContextMenu={onSlideContextMenu ? (event) => onSlideContextMenu(event, slide.id) : undefined}
               onDragOver={(event) => {
                 if (event.dataTransfer.types.includes('application/x-anthem-media')) event.preventDefault();
               }}
