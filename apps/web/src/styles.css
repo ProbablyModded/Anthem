@@ -1280,3 +1280,8 @@ input[type="color"]::-moz-color-swatch { border: none; border-radius: 5px; }
 .section-upload.is-done .section-upload-percent { color: var(--success, #4ade80); }
 .section-upload.has-error { grid-template-columns: 1fr auto; border-color: rgba(248, 113, 113, 0.5); }
 .section-upload-error { grid-column: 1 / -1; color: var(--danger, #f87171); }
+
+/* Sign-in: the stacked Anthem logo (for dark backgrounds). */
+.login-brand-stacked { flex-direction: column; align-items: flex-start; gap: 6px; }
+.login-signin-logo { width: 150px; height: auto; display: block; }
+.login-signin-logo.large { width: min(46%, 360px); filter: drop-shadow(0 30px 80px rgba(0, 0, 0, 0.55)); position: relative; }

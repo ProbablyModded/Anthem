@@ -88,12 +88,9 @@ export function Login() {
   return (
     <div className="login-page">
       <section className="login-panel">
-        <div className="login-brand">
-          <div className="anthem-mark">A</div>
-          <div>
-            <strong>Anthem</strong>
-            <span>{churchName}</span>
-          </div>
+        <div className="login-brand login-brand-stacked">
+          <img src="/anthem-signin-logo.png" alt="Anthem" className="login-signin-logo" />
+          {churchName ? <span>{churchName}</span> : null}
         </div>
 
         <div className="login-copy">

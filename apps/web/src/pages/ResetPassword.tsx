@@ -86,7 +86,7 @@ export function ResetPassword() {
       </section>
       <section className="login-visual">
         <div className="visual-glow" />
-        <img src="/anthem-banner.png" alt="Anthem" className="login-logo-animation" />
+        <img src="/anthem-signin-logo.png" alt="Anthem" className="login-signin-logo large" />
       </section>
     </div>
   );
