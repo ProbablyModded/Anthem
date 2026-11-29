@@ -49,6 +49,11 @@ import {
   Undo2,
   Upload,
   Users,
+  Clock,
+  ListOrdered,
+  ChevronRight,
+  Settings2,
+  Video,
 } from 'lucide-react';
 import type {
   Comment,
@@ -65,6 +70,7 @@ import type {
   DefaultContentTemplates,
   SlideStyle,
   TextElement,
+  ServiceSectionsConfig,
 } from '@anthem/shared';
 import {
   createImageElement,
@@ -82,6 +88,10 @@ import {
   songItemFromText,
   songItemToText,
   applySlideStyle,
+  serviceSectionsFor,
+  countdownStart,
+  formatClockDuration,
+  DEFAULT_SECTION_SPOTIFY,
   BUILT_IN_BACKGROUNDS,
   mainTextElement,
   captureSlideStyle,
@@ -93,7 +103,7 @@ import {
   slideText,
 } from '@anthem/shared';
 import { api, ApiError, formatDate, formatDateTime, mediaFileUrl, mediaThumbUrl, withBuiltInBackgrounds } from '../api';
-import { backgroundMenuEntries, rememberBackground, useContextMenu, type BackgroundChoice, type ContextMenuEntry } from '@anthem/renderer';
+import { SlideView, backgroundMenuEntries, rememberBackground, useContextMenu, type BackgroundChoice, type ContextMenuEntry } from '@anthem/renderer';
 import { useAuth } from '../auth';
 import { Field, Modal, Spinner, useToast } from '../components/ui';
 import { SlideCanvas } from '../editor/SlideCanvas';
@@ -108,7 +118,7 @@ import { CommentsPanel } from '../editor/CommentsPanel';
 import { useCustomFonts } from '../fonts';
 
 type SaveState = 'saved' | 'unsaved' | 'saving' | 'error' | 'conflict' | 'offline';
-type PickerTarget = 'background' | 'item-background' | 'image' | 'new-image';
+type PickerTarget = 'background' | 'item-background' | 'image' | 'new-image' | 'countdown';
 
 interface ServiceResponse {
   service: Service;
@@ -691,6 +701,16 @@ export function ServiceEditor() {
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [service, items, comments, approvals, songs, media]);
+
+  const sections: ServiceSectionsConfig = useMemo(
+    () => (service ? serviceSectionsFor(service, items) : serviceSectionsFor({}, items)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [service?.meta, service?.spotifyPlaylistId, items.length],
+  );
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+  const [openLoops, setOpenLoops] = useState<Record<string, boolean>>({});
+  const [sectionSettings, setSectionSettings] = useState<'pre' | 'post' | null>(null);
+  const [sectionPlaylists, setSectionPlaylists] = useState<Array<{ id: string; name: string }> | null>(null);
 
   if (loading) {
     return <div className="editor-boot"><Spinner label="Loading the service…" /></div>;
@@ -1518,6 +1538,34 @@ export function ServiceEditor() {
     }
   }
 
+  /* ------------------------------------------------------------------ service sections */
+
+  function saveSections(next: ServiceSectionsConfig) {
+    if (!service) return;
+    setService({ ...service, meta: { ...(service.meta ?? {}), sections: next } });
+    void patchService({ sections: next } as unknown as Partial<Service>);
+  }
+
+  function openSectionSettings(kind: 'pre' | 'post') {
+    setSectionSettings((current) => (current === kind ? null : kind));
+    if (sectionPlaylists === null) {
+      api<{ playlists: Array<{ id: string; name: string }> }>('/api/spotify/playlists')
+        .then((data) => setSectionPlaylists(data.playlists ?? []))
+        .catch(() => setSectionPlaylists([]));
+    }
+  }
+
+  async function copyPreToPost() {
+    try {
+      const data = await api<{ items: ServiceItem[]; service: Service }>(`/api/services/${serviceId}/sections/copy-pre-to-post`, { method: 'POST' });
+      setItems(sortItems(data.items));
+      setService(data.service);
+      notify('Copied the Pre-Service items into Post-Service.', 'success');
+    } catch (caught) {
+      notify(caught instanceof Error ? caught.message : 'Could not copy the Pre-Service items.', 'error');
+    }
+  }
+
   async function patchService(patch: Partial<Service>) {
     if (!canEdit) return;
     try {
@@ -1546,6 +1594,237 @@ export function ServiceEditor() {
 
   function applyTheme(themeId: string) {
     void applyStyle(themeId, 'slide');
+  }
+
+  /* ------------------------------------------------------------------ plan: section cards */
+  function renderItemRow(item: ServiceItem) {
+    return (
+      <div
+        className={item.id === currentItem?.id ? 'item-row active' : 'item-row'}
+        key={item.id}
+        onContextMenu={(event) => openContextMenu(event, () => itemMenu(item))}
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes('application/x-anthem-media')) event.preventDefault();
+        }}
+        onDrop={(event) => handleItemDrop(event, item)}
+      >
+        <button type="button" className="item-main" onClick={() => chooseItem(item)}>
+          <span className="item-icon">{itemIcon(item.type)}</span>
+          <span className="item-copy">
+            <strong>{item.title}</strong>
+            <span>
+              {item.type.charAt(0).toUpperCase() + item.type.slice(1)}
+              {item.slides.length ? ` · ${item.slides.length} Slide${item.slides.length === 1 ? '' : 's'}` : ''}
+            </span>
+          </span>
+        </button>
+        {canEdit ? (
+          <div className="item-actions">
+            {item.sourceId && (item.type === 'song' || item.type === 'media') ? (
+              <button type="button" className="tiny-button" title="Refresh slides from the library" onClick={() => void refreshItem(item)} disabled={refreshingId === item.id}>
+                <RefreshCw size={13} className={refreshingId === item.id ? 'spin' : ''} />
+              </button>
+            ) : null}
+            <button type="button" className="tiny-button" title="Move up" onClick={() => void moveItem(item, -1)} disabled={item.id === sortedItems[0]?.id}>
+              <ChevronUp size={13} />
+            </button>
+            <button type="button" className="tiny-button" title="Move down" onClick={() => void moveItem(item, 1)} disabled={item.id === sortedItems[sortedItems.length - 1]?.id}>
+              <ChevronDown size={13} />
+            </button>
+            <button type="button" className="tiny-button danger" title="Remove" onClick={() => void removeItem(item)}>
+              <Trash2 size={13} />
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  /** Stacked thumbnails of a loop's first slides (as in the mockup). */
+  function loopPreview(loopItems: ServiceItem[]) {
+    const slides = loopItems.flatMap((item) => item.slides.map((slide) => displaySlide(slide))).slice(0, 3);
+    return (
+      <span className="loop-stack" aria-hidden="true">
+        {slides.length === 0 ? <span className="loop-stack-empty"><ImageIcon size={14} /></span> : null}
+        {slides.map((slide, index) => (
+          <span className="loop-stack-card" key={slide.id} style={{ ['--stack' as string]: String(index) }}>
+            <SlideView slide={slide} resolveMedia={resolveMedia} resolveMediaKind={resolveMediaKind} preview />
+          </span>
+        ))}
+      </span>
+    );
+  }
+
+  function sectionToggle(enabled: boolean, onChange: (value: boolean) => void, label: string) {
+    return (
+      <label className="section-switch" title={enabled ? `Turn ${label} off` : `Turn ${label} on`} onClick={(event) => event.stopPropagation()}>
+        <input type="checkbox" checked={enabled} disabled={!canEdit} onChange={(event) => onChange(event.target.checked)} aria-label={`${label} on`} />
+        <span />
+      </label>
+    );
+  }
+
+  function loopSettings(kind: 'pre' | 'post') {
+    const loop = sections[kind];
+    const music = loop.spotify;
+    const setLoop = (patch: Partial<typeof loop>) => saveSections({ ...sections, [kind]: { ...sections[kind], ...patch } } as ServiceSectionsConfig);
+    const setMusic = (patch: Partial<NonNullable<typeof music>>) =>
+      setLoop({ spotify: { ...(music ?? { ...DEFAULT_SECTION_SPOTIFY }), ...patch } });
+    return (
+      <div className="section-settings">
+        <label className="tool-inline">
+          Seconds per slide
+          <input className="tool-menu-input narrow" type="number" min={2} max={600} value={loop.advanceSeconds} onChange={(event) => setLoop({ advanceSeconds: Number(event.target.value) || 8 })} disabled={!canEdit} />
+        </label>
+        {kind === 'post' ? (
+          <>
+            <label className="tool-inline">
+              <input type="checkbox" checked={sections.post.sameAsPre} onChange={(event) => saveSections({ ...sections, post: { ...sections.post, sameAsPre: event.target.checked } })} disabled={!canEdit} />
+              Loop the Pre-Service slides
+            </label>
+            <button type="button" className="tool-button" onClick={() => void copyPreToPost()} disabled={!canEdit}>
+              Duplicate from Pre-Service
+            </button>
+          </>
+        ) : null}
+        <div className="section-spotify">
+          <span className="section-spotify-title">
+            <Music2 size={13} /> Spotify
+          </span>
+          {sectionPlaylists === null ? (
+            <span className="muted">Loading playlists…</span>
+          ) : sectionPlaylists.length === 0 && !music ? (
+            <span className="muted">Connect Spotify in Settings to fade in a playlist.</span>
+          ) : (
+            <>
+              <select
+                className="tool-menu-select"
+                value={music?.playlistId ?? ''}
+                disabled={!canEdit}
+                onChange={(event) => {
+                  const chosen = sectionPlaylists.find((entry) => entry.id === event.target.value);
+                  setLoop({ spotify: chosen ? { ...(music ?? { ...DEFAULT_SECTION_SPOTIFY }), playlistId: chosen.id, playlistName: chosen.name } : null });
+                }}
+                aria-label="Spotify playlist"
+              >
+                <option value="">No music</option>
+                {music && !sectionPlaylists.some((entry) => entry.id === music.playlistId) ? <option value={music.playlistId}>{music.playlistName || 'Current playlist'}</option> : null}
+                {sectionPlaylists.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+              </select>
+              {music ? (
+                <span className="section-spotify-row">
+                  <label className="tool-inline">
+                    Fade in
+                    <input className="tool-menu-input narrow" type="number" min={0} max={20} value={Math.round(music.fadeInMs / 1000)} onChange={(event) => setMusic({ fadeInMs: (Number(event.target.value) || 0) * 1000 })} disabled={!canEdit} /> s
+                  </label>
+                  <label className="tool-inline">
+                    out
+                    <input className="tool-menu-input narrow" type="number" min={0} max={20} value={Math.round(music.fadeOutMs / 1000)} onChange={(event) => setMusic({ fadeOutMs: (Number(event.target.value) || 0) * 1000 })} disabled={!canEdit} /> s
+                  </label>
+                  <label className="tool-inline">
+                    Volume
+                    <input className="tool-menu-input narrow" type="number" min={5} max={100} value={music.volume} onChange={(event) => setMusic({ volume: Number(event.target.value) || 70 })} disabled={!canEdit} /> %
+                  </label>
+                </span>
+              ) : null}
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function renderSectionCard(kind: 'pre' | 'countdown' | 'service' | 'post') {
+    const labels = { pre: 'Pre-Service Loop', countdown: 'Pre-Service Countdown', service: 'Service', post: 'Post-Service Loop' };
+    const icons = { pre: <ImageIcon size={14} />, countdown: <Clock size={14} />, service: <ListOrdered size={14} />, post: <ImageIcon size={14} /> };
+    const sectionOf = { pre: 'pre', countdown: 'warmup', service: 'service', post: 'post' } as const;
+    const sectionItems = sortedItems.filter((item) => item.section === sectionOf[kind]);
+    const enabled = kind === 'service' ? true : kind === 'countdown' ? sections.countdown.enabled : sections[kind].enabled;
+    const collapsed = collapsedSections[kind] ?? false;
+    const setEnabled = (value: boolean) => {
+      if (kind === 'countdown') saveSections({ ...sections, countdown: { ...sections.countdown, enabled: value } });
+      else if (kind === 'pre' || kind === 'post') saveSections({ ...sections, [kind]: { ...sections[kind], enabled: value } } as ServiceSectionsConfig);
+    };
+    const loopItems = kind === 'post' && sections.post.sameAsPre ? sortedItems.filter((item) => item.section === 'pre') : sectionItems;
+    const slideCount = loopItems.reduce((total, item) => total + item.slides.length, 0);
+    const countdownMedia = sections.countdown.mediaId ? mediaById.get(sections.countdown.mediaId) : null;
+    const start = service ? countdownStart(service.serviceDate, service.serviceTime, sections.countdown.seconds) : null;
+    return (
+      <section className={`section-card section-${kind} ${enabled ? '' : 'is-off'}`} key={kind} aria-label={labels[kind]}>
+        <header className="section-card-head" onClick={() => setCollapsedSections((current) => ({ ...current, [kind]: !collapsed }))}>
+          <span className="section-card-icon">{icons[kind]}</span>
+          <span className="section-card-title">{labels[kind]}</span>
+          {kind === 'pre' || kind === 'post' ? (
+            <button
+              type="button"
+              className={`tiny-button ${sectionSettings === kind ? 'active' : ''}`}
+              title="Loop and music settings"
+              onClick={(event) => {
+                event.stopPropagation();
+                openSectionSettings(kind);
+              }}
+            >
+              <Settings2 size={13} />
+            </button>
+          ) : null}
+          {kind !== 'service' ? sectionToggle(enabled, setEnabled, labels[kind]) : null}
+          <ChevronDown size={14} className={`section-card-chevron ${collapsed ? 'collapsed' : ''}`} />
+        </header>
+        {!collapsed ? (
+          <div className="section-card-body">
+            {(kind === 'pre' || kind === 'post') && sectionSettings === kind ? loopSettings(kind) : null}
+            {kind === 'pre' || kind === 'post' ? (
+              <>
+                <button type="button" className="loop-row" onClick={() => setOpenLoops((current) => ({ ...current, [kind]: !current[kind] }))} disabled={!enabled && !openLoops[kind]}>
+                  {loopPreview(loopItems)}
+                  <span className="loop-copy">
+                    <strong>{kind === 'pre' ? 'Pre-Service Slideshow' : 'Post-Service Slideshow'}</strong>
+                    <span>
+                      {slideCount} slide{slideCount === 1 ? '' : 's'}
+                      {sections[kind].spotify ? ` · ♫ ${sections[kind].spotify!.playlistName || 'Spotify'}` : ''}
+                    </span>
+                  </span>
+                  <ChevronRight size={16} className={`loop-chevron ${openLoops[kind] ? 'open' : ''}`} />
+                </button>
+                {openLoops[kind] ? (
+                  <div className="item-list nested">
+                    {kind === 'post' && sections.post.sameAsPre ? <p className="empty-inline">Loops the Pre-Service items.</p> : null}
+                    {sectionItems.map((item) => renderItemRow(item))}
+                    {sectionItems.length === 0 && !(kind === 'post' && sections.post.sameAsPre) ? (
+                      <p className="empty-inline">Add items here with + (choose {kind === 'pre' ? 'Pre-service' : 'Post-service'}), or right-click an item → Move to section.</p>
+                    ) : null}
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+            {kind === 'countdown' ? (
+              <>
+                <button type="button" className="countdown-row" onClick={() => setPicker('countdown')} disabled={!canEdit} title="Choose the countdown video">
+                  <span className="countdown-icon"><Video size={16} /></span>
+                  <span className="loop-copy">
+                    <strong>{formatClockDuration(sections.countdown.seconds)} Countdown</strong>
+                    <span>{countdownMedia ? `Video · ${formatClockDuration(sections.countdown.seconds)} · ${countdownMedia.originalName}` : 'Choose a countdown video'}</span>
+                    {start ? (
+                      <em className="countdown-start">
+                        <Clock size={12} /> Auto-start {start.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                      </em>
+                    ) : (
+                      <em className="countdown-start muted">Set a service time to auto-start</em>
+                    )}
+                  </span>
+                </button>
+                {sectionItems.length > 0 ? <div className="item-list nested">{sectionItems.map((item) => renderItemRow(item))}</div> : null}
+              </>
+            ) : null}
+            {kind === 'service' ? (
+              <div className="item-list nested">
+                {sectionItems.length === 0 ? <div className="empty-inline">Add a song, scripture, media, or blank slides to begin.</div> : sectionItems.map((item) => renderItemRow(item))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
+    );
   }
 
   /* ------------------------------------------------------------------ right-click menus */
@@ -2053,6 +2332,12 @@ export function ServiceEditor() {
   }
   function handlePickedMedia(item: Media) {
     if (!picker) return;
+    if (picker === 'countdown') {
+      const seconds = item.duration > 0 ? Math.round(item.duration) : sections.countdown.seconds;
+      saveSections({ ...sections, countdown: { ...sections.countdown, enabled: true, mediaId: item.id, seconds } });
+      setPicker(null);
+      return;
+    }
     if (picker === 'item-background') {
       setItemBackground(backgroundForMedia(item));
     } else if (picker === 'background') {
@@ -2995,58 +3280,11 @@ export function ServiceEditor() {
             </div>
           ) : (
             <>
-          <div className="item-list">
-            {sortedItems.length === 0 ? (
-              <div className="empty-inline">Add a song, scripture, media, or blank slides to begin.</div>
-            ) : (
-              sortedItems.map((item) => (
-                <div
-                  className={item.id === currentItem?.id ? 'item-row active' : 'item-row'}
-                  key={item.id}
-                  onContextMenu={(event) => openContextMenu(event, () => itemMenu(item))}
-                  onDragOver={(event) => {
-                    if (event.dataTransfer.types.includes('application/x-anthem-media')) event.preventDefault();
-                  }}
-                  onDrop={(event) => handleItemDrop(event, item)}
-                >
-                  <button type="button" className="item-main" onClick={() => chooseItem(item)}>
-                    <span className="item-icon">{itemIcon(item.type)}</span>
-                    <span className="item-copy">
-                      <strong>{item.title}</strong>
-                      <span>
-                        {item.section === 'service' ? '' : `${item.section} · `}
-                        {item.type}
-                        {item.slides.length ? ` · ${item.slides.length} slide${item.slides.length === 1 ? '' : 's'}` : ''}
-                      </span>
-                    </span>
-                  </button>
-                  {canEdit ? (
-                    <div className="item-actions">
-                      {item.sourceId && (item.type === 'song' || item.type === 'media') ? (
-                        <button
-                          type="button"
-                          className="tiny-button"
-                          title="Refresh slides from the library"
-                          onClick={() => void refreshItem(item)}
-                          disabled={refreshingId === item.id}
-                        >
-                          <RefreshCw size={13} className={refreshingId === item.id ? 'spin' : ''} />
-                        </button>
-                      ) : null}
-                      <button type="button" className="tiny-button" title="Move up" onClick={() => void moveItem(item, -1)} disabled={item.id === sortedItems[0]?.id}>
-                        <ChevronUp size={13} />
-                      </button>
-                      <button type="button" className="tiny-button" title="Move down" onClick={() => void moveItem(item, 1)} disabled={item.id === sortedItems[sortedItems.length - 1]?.id}>
-                        <ChevronDown size={13} />
-                      </button>
-                      <button type="button" className="tiny-button danger" title="Remove" onClick={() => void removeItem(item)}>
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-              ))
-            )}
+          <div className="section-cards">
+            {renderSectionCard('pre')}
+            {renderSectionCard('countdown')}
+            {renderSectionCard('service')}
+            {renderSectionCard('post')}
           </div>
 
           <div className="service-notes">
@@ -3747,7 +3985,7 @@ export function ServiceEditor() {
       <MediaPicker
         open={Boolean(picker)}
         media={media}
-        filter={picker === 'background' || picker === 'item-background' ? 'any' : 'image'}
+        filter={picker === 'countdown' ? 'video' : picker === 'background' || picker === 'item-background' ? 'any' : 'image'}
         title={picker === 'item-background' ? 'Choose a background for this whole item' : picker === 'background' ? 'Choose a background' : 'Choose an image'}
         showBuiltIns={picker === 'background' || picker === 'item-background'}
         onSelect={handlePickedMedia}

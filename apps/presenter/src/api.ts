@@ -89,6 +89,30 @@ export async function spotifyPause(serverUrl: string, token: string): Promise<{ 
   return serverRequest(serverUrl, '/api/spotify/pause', token, { method: 'POST', body: '{}' });
 }
 
+/** Section music (Pre-/Post-Service): fades in that section's playlist on the server's Spotify device. */
+export async function spotifySectionStart(
+  serverUrl: string,
+  token: string,
+  serviceId: string,
+  section: 'pre' | 'post',
+): Promise<{ ok: boolean; device: string; playlist: string; fading: boolean; note: string }> {
+  return serverRequest(serverUrl, '/api/spotify/section/start', token, { method: 'POST', body: JSON.stringify({ serviceId, section }) });
+}
+
+/** Fades the music out over fadeMs and pauses. */
+export async function spotifySectionStop(serverUrl: string, token: string, fadeMs: number): Promise<{ ok: boolean }> {
+  return serverRequest(serverUrl, '/api/spotify/section/stop', token, { method: 'POST', body: JSON.stringify({ fadeMs }) });
+}
+
+/** Resumes with a short fade in. */
+export async function spotifySectionResume(serverUrl: string, token: string, fadeMs: number, volume: number): Promise<{ ok: boolean }> {
+  return serverRequest(serverUrl, '/api/spotify/section/resume', token, { method: 'POST', body: JSON.stringify({ fadeMs, volume }) });
+}
+
+export async function spotifyNowPlaying(serverUrl: string, token: string): Promise<{ isPlaying: boolean; track: string; artist: string }> {
+  return serverRequest(serverUrl, '/api/spotify/now-playing', token);
+}
+
 export async function uploadAudio(
   serverUrl: string,
   token: string,

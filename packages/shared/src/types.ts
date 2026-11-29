@@ -87,6 +87,8 @@ export interface Service {
   notes: string;
   spotifyPlaylistId?: string;
   spotifyPlaylistName?: string;
+  /** Per-service settings (JSON): `sections` = Pre-Service/Countdown/Service/Post-Service. */
+  meta?: Record<string, unknown>;
   version: number;
   publishedVersion: number | null;
   createdBy: string;

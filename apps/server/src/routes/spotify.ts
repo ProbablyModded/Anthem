@@ -3,6 +3,8 @@ import type { FastifyPluginAsync } from 'fastify';
 import { config } from '../config.js';
 import { db, settings } from '../db.js';
 import { requireAuth, requireRole } from '../auth.js';
+import { toService } from '../mappers.js';
+import { serviceSectionsFor, type ServiceItem } from '@anthem/shared';
 
 interface SpotifyTokens {
   accessToken: string;
@@ -103,6 +105,65 @@ async function spotifyFetch(path: string, options: RequestInit = {}): Promise<Re
     }
   }
   return response;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Section music with fades (Pre-Service / Post-Service). The Web API has no fade, so the volume
+ * is stepped on the device (about 8 steps a second, at most 20 per fade). One fade runs at a
+ * time: a new one cancels the old one where it is. Every failure is reported, never thrown at the
+ * slides: the presenter keeps running whatever Spotify does.
+ * ------------------------------------------------------------------------------------------- */
+let fadeGeneration = 0;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Explains a Spotify error response in plain words. */
+async function spotifyProblem(response: Response, fallback: string): Promise<string> {
+  const body = (await response.json().catch(() => null)) as { error?: { reason?: string; message?: string } } | null;
+  const reason = body?.error?.reason ?? '';
+  if (reason === 'PREMIUM_REQUIRED') return 'Spotify Premium is needed to control playback from Anthem.';
+  if (reason === 'VOLUME_CONTROL_DISALLOW') return 'This Spotify device does not allow volume control, so the music starts and stops without fading.';
+  if (response.status === 404) return 'No active Spotify device. Open Spotify on the booth computer (or choose a device in Settings).';
+  if (response.status === 429) return 'Spotify is busy (rate limited). Try again in a moment.';
+  return body?.error?.message ? `${fallback} (${body.error.message})` : fallback;
+}
+
+async function setVolume(device: string, volume: number): Promise<Response> {
+  return spotifyFetch(`/me/player/volume?volume_percent=${Math.round(Math.max(0, Math.min(100, volume)))}&device_id=${encodeURIComponent(device)}`, { method: 'PUT' });
+}
+
+/** Steps the volume from → to over ms. Returns false if cancelled or volume control isn't allowed. */
+async function fadeVolume(device: string, from: number, to: number, ms: number, generation: number): Promise<boolean> {
+  if (ms <= 0) return (await setVolume(device, to)).ok;
+  const steps = Math.max(1, Math.min(20, Math.round(ms / 125)));
+  for (let step = 1; step <= steps; step += 1) {
+    if (generation !== fadeGeneration) return false;
+    const response = await setVolume(device, from + ((to - from) * step) / steps);
+    if (response.status === 403) return false;
+    if (response.status === 429) {
+      const wait = Number(response.headers.get('retry-after') ?? '1') * 1000;
+      await sleep(Math.min(3000, wait));
+      continue;
+    }
+    await sleep(ms / steps);
+  }
+  return true;
+}
+
+async function playerState(): Promise<{ volume: number | null; isPlaying: boolean; track: string; artist: string; deviceId: string | null }> {
+  const response = await spotifyFetch('/me/player');
+  if (response.status === 204 || !response.ok) return { volume: null, isPlaying: false, track: '', artist: '', deviceId: null };
+  const body = (await response.json().catch(() => null)) as {
+    is_playing?: boolean;
+    device?: { id?: string; volume_percent?: number | null };
+    item?: { name?: string; artists?: Array<{ name?: string }> };
+  } | null;
+  return {
+    volume: typeof body?.device?.volume_percent === 'number' ? body.device.volume_percent : null,
+    isPlaying: Boolean(body?.is_playing),
+    track: body?.item?.name ?? '',
+    artist: (body?.item?.artists ?? []).map((artist) => artist.name).filter(Boolean).join(', '),
+    deviceId: body?.device?.id ?? null,
+  };
 }
 
 async function deviceId(): Promise<{ id: string; name: string }> {
@@ -279,6 +340,93 @@ export const spotifyRoutes: FastifyPluginAsync = async (app) => {
       return { ok: true, device: device.name, playlist: service.spotify_playlist_name ?? '' };
     } catch (error) {
       return reply.code(502).send({ error: error instanceof Error ? error.message : 'Spotify playback failed.' });
+    }
+  });
+
+  /**
+   * A section's music: fades in that section's playlist (Pre-Service or Post-Service) on the
+   * chosen device. Answers once playback has started; the fade continues on the server.
+   */
+  app.post('/api/spotify/section/start', { preHandler: requireAuth }, async (request, reply) => {
+    const body = (request.body ?? {}) as { serviceId?: unknown; section?: unknown };
+    const section = body.section === 'post' ? 'post' : 'pre';
+    const row = db.prepare('SELECT * FROM services WHERE id = ?').get(String(body.serviceId ?? '')) as Record<string, unknown> | undefined;
+    if (!row) return reply.code(404).send({ error: 'Service not found.' });
+    const service = toService(row);
+    const sections = serviceSectionsFor(service, (db.prepare('SELECT section FROM service_items WHERE service_id = ?').all(service.id) as Array<{ section: ServiceItem['section'] }>));
+    const music = sections[section].spotify;
+    if (!music) return reply.code(409).send({ error: `No Spotify playlist is set for ${section === 'pre' ? 'Pre-Service' : 'Post-Service'}.` });
+    try {
+      const device = await deviceId();
+      fadeGeneration += 1;
+      const generation = fadeGeneration;
+      // Start silent, then fade up (falls back to plain play when volume can't be set).
+      const silent = await setVolume(device.id, 0);
+      const play = (id: string) =>
+        spotifyFetch(`/me/player/play?device_id=${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ context_uri: `spotify:playlist:${music.playlistId}` }) });
+      let response = await play(device.id);
+      if (response.status === 404) {
+        await spotifyFetch('/me/player', { method: 'PUT', body: JSON.stringify({ device_ids: [device.id], play: false }) });
+        response = await play(device.id);
+      }
+      if (!response.ok) return reply.code(502).send({ error: await spotifyProblem(response, 'Spotify could not start that playlist.') });
+      await spotifyFetch(`/me/player/repeat?state=context&device_id=${encodeURIComponent(device.id)}`, { method: 'PUT' }).catch(() => undefined);
+      const canFade = silent.ok;
+      if (canFade) void fadeVolume(device.id, 0, music.volume, music.fadeInMs, generation).catch(() => undefined);
+      return { ok: true, device: device.name, playlist: music.playlistName, fading: canFade, note: canFade ? '' : await spotifyProblem(silent, '') };
+    } catch (error) {
+      return reply.code(502).send({ error: error instanceof Error ? error.message : 'Spotify playback failed.' });
+    }
+  });
+
+  /** Fades the music out and pauses (then puts the volume back so manual playback isn't silent). */
+  app.post('/api/spotify/section/stop', { preHandler: requireAuth }, async (request, reply) => {
+    const body = (request.body ?? {}) as { fadeMs?: unknown };
+    const fadeMs = typeof body.fadeMs === 'number' ? Math.max(0, Math.min(20000, body.fadeMs)) : 4000;
+    try {
+      fadeGeneration += 1;
+      const generation = fadeGeneration;
+      const state = await playerState();
+      if (state.deviceId && state.volume !== null && state.isPlaying) {
+        await fadeVolume(state.deviceId, state.volume, 0, fadeMs, generation);
+      }
+      const response = await spotifyFetch('/me/player/pause', { method: 'PUT' });
+      if (state.deviceId && state.volume !== null) await setVolume(state.deviceId, state.volume).catch(() => undefined);
+      if (!response.ok && response.status !== 404 && response.status !== 403) {
+        return reply.code(502).send({ error: await spotifyProblem(response, 'Spotify could not pause playback.') });
+      }
+      return { ok: true };
+    } catch (error) {
+      return reply.code(502).send({ error: error instanceof Error ? error.message : 'Spotify is not connected.' });
+    }
+  });
+
+  /** Operator Resume: picks the music back up with a short fade in. */
+  app.post('/api/spotify/section/resume', { preHandler: requireAuth }, async (request, reply) => {
+    const body = (request.body ?? {}) as { fadeMs?: unknown; volume?: unknown };
+    const fadeMs = typeof body.fadeMs === 'number' ? Math.max(0, Math.min(20000, body.fadeMs)) : 1500;
+    const volume = typeof body.volume === 'number' ? Math.max(5, Math.min(100, body.volume)) : 70;
+    try {
+      fadeGeneration += 1;
+      const generation = fadeGeneration;
+      const device = await deviceId();
+      const silent = await setVolume(device.id, 0);
+      const response = await spotifyFetch(`/me/player/play?device_id=${encodeURIComponent(device.id)}`, { method: 'PUT' });
+      if (!response.ok) return reply.code(502).send({ error: await spotifyProblem(response, 'Spotify could not resume.') });
+      if (silent.ok) void fadeVolume(device.id, 0, volume, fadeMs, generation).catch(() => undefined);
+      return { ok: true };
+    } catch (error) {
+      return reply.code(502).send({ error: error instanceof Error ? error.message : 'Spotify is not connected.' });
+    }
+  });
+
+  /** What's playing, for the presenter's music controls. */
+  app.get('/api/spotify/now-playing', { preHandler: requireAuth }, async (_request, reply) => {
+    try {
+      const state = await playerState();
+      return { isPlaying: state.isPlaying, track: state.track, artist: state.artist };
+    } catch (error) {
+      return reply.code(502).send({ error: error instanceof Error ? error.message : 'Spotify is not connected.' });
     }
   });
 

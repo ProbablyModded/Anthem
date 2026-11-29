@@ -144,6 +144,14 @@ export function toService(row: Row): Service {
     notes: str(row, 'notes'),
     spotifyPlaylistId: str(row, 'spotify_playlist_id'),
     spotifyPlaylistName: str(row, 'spotify_playlist_name'),
+    meta: (() => {
+      try {
+        const parsed = JSON.parse(str(row, 'meta', '{}')) as unknown;
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+      } catch {
+        return {};
+      }
+    })(),
     version: num(row, 'version', 1),
     publishedVersion: row.published_version === null || row.published_version === undefined
       ? null

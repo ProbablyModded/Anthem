@@ -1217,3 +1217,40 @@ input[type="color"]::-moz-color-swatch { border: none; border-radius: 5px; }
 .quick-edit-text { width: 100%; font-size: 15px; line-height: 1.4; font-family: inherit; }
 .login-remember { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .login-remember input { width: auto; }
+
+/* ---------- Service sections (plan): Pre-Service loop, Countdown, Service, Post-Service loop ---------- */
+.section-cards { display: flex; flex-direction: column; gap: 10px; }
+.section-card { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.section-card.section-pre, .section-card.section-post { border-color: rgba(74, 222, 128, 0.28); }
+.section-card.is-off { opacity: 0.55; }
+.section-card-head { display: flex; align-items: center; gap: 8px; padding: 9px 10px; cursor: pointer; user-select: none; }
+.section-card-icon { display: inline-flex; color: var(--muted); }
+.section-card-title { flex: 1; font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.section-card-chevron { color: var(--muted); transition: transform 150ms ease; }
+.section-card-chevron.collapsed { transform: rotate(-90deg); }
+.section-card-body { padding: 0 8px 8px; display: flex; flex-direction: column; gap: 6px; }
+.section-switch { position: relative; display: inline-flex; width: 28px; height: 16px; flex: none; cursor: pointer; }
+.section-switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.section-switch span { width: 100%; height: 100%; border-radius: 999px; background: var(--panel-3, #2a3140); transition: background 150ms ease; position: relative; }
+.section-switch span::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #e7ebf3; transition: transform 150ms ease; }
+.section-switch input:checked + span { background: var(--success, #22c55e); }
+.section-switch input:checked + span::after { transform: translateX(12px); }
+.loop-row, .countdown-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border-radius: 9px; border: 1px solid var(--border-soft, var(--border)); background: var(--panel-2, #151a24); color: var(--text); text-align: left; cursor: pointer; }
+.loop-row:hover, .countdown-row:hover { background: var(--panel-3, #1b2130); }
+.loop-copy { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.loop-copy strong { font-size: 13px; }
+.loop-copy span { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.loop-chevron { color: var(--muted); transition: transform 150ms ease; }
+.loop-chevron.open { transform: rotate(90deg); }
+.loop-stack { position: relative; width: 58px; height: 38px; flex: none; }
+.loop-stack-card { position: absolute; width: 50px; height: 28px; border-radius: 4px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.18); left: calc(var(--stack) * 4px); top: calc(var(--stack) * 5px); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); background: #000; }
+.loop-stack-empty { display: grid; place-items: center; width: 50px; height: 30px; border-radius: 4px; border: 1px dashed var(--border); color: var(--muted); }
+.countdown-icon { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 8px; background: var(--panel-3, #1b2130); color: var(--text); flex: none; }
+.countdown-start { display: inline-flex; align-items: center; gap: 4px; font-style: normal; font-size: 11px; color: var(--accent, #f0a35e); }
+.countdown-start.muted { color: var(--muted); }
+.item-list.nested { display: flex; flex-direction: column; gap: 4px; }
+.section-settings { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 9px; background: var(--panel-2, #151a24); border: 1px solid var(--border-soft, var(--border)); font-size: 12px; }
+.section-spotify { display: flex; flex-direction: column; gap: 5px; }
+.section-spotify-title { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; }
+.section-spotify-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.section-settings input[type='checkbox'] { width: auto; }

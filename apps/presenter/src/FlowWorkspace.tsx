@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -304,7 +304,12 @@ export function FlowWorkspace({
           {groups.map((group, groupIndex) => {
             const selected = group.itemId === currentItemId;
             const groupLive = group.itemId === currentItemId && onAir;
+            // Section headers, as in the editor: Pre-Service Loop, Countdown, Service, Post-Service Loop.
+            const sectionTitle = { pre: 'Pre-Service Loop', warmup: 'Pre-Service Countdown', service: 'Service', post: 'Post-Service Loop' }[group.section ?? 'service'];
+            const newSection = groupIndex === 0 || groups[groupIndex - 1]!.section !== group.section;
             return (
+              <Fragment key={group.itemId}>
+              {newSection ? <div className={`cue-section-heading section-${group.section ?? 'service'}`}>{sectionTitle}</div> : null}
               <button
                 type="button"
                 key={group.itemId}
@@ -320,6 +325,7 @@ export function FlowWorkspace({
                   {groupLive ? <em>● ON AIR</em> : null}
                 </span>
               </button>
+              </Fragment>
             );
           })}
         </nav>

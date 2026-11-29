@@ -312,3 +312,23 @@ describe('No label', () => {
     assert.equal(sanitizeSlides([hidden])[0]!.labelPosition, 'hidden');
   });
 });
+
+describe('service sections', () => {
+  it('derives settings for older services and sanitizes saved ones', async () => {
+    const { serviceSectionsFor, sanitizeServiceSections, countdownStart } = await import('./serviceSections.js');
+    const legacy = serviceSectionsFor({ spotifyPlaylistId: 'abc', spotifyPlaylistName: 'Lobby' }, [{ section: 'pre' }, { section: 'service' }]);
+    assert.equal(legacy.pre.enabled, true);
+    assert.equal(legacy.post.enabled, false);
+    assert.equal(legacy.countdown.enabled, false);
+    assert.equal(legacy.pre.spotify?.playlistId, 'abc');
+    const saved = sanitizeServiceSections({ pre: { enabled: false, advanceSeconds: 1 }, countdown: { enabled: true, mediaId: 'builtin-colorful-silk', seconds: 300 }, post: { sameAsPre: true, spotify: { playlistId: 'p', volume: 500 } } });
+    assert.equal(saved.pre.enabled, false);
+    assert.equal(saved.pre.advanceSeconds, 2);
+    assert.equal(saved.post.spotify?.volume, 100);
+    assert.equal(saved.post.sameAsPre, true);
+    assert.equal(serviceSectionsFor({ meta: { sections: saved } }).countdown.mediaId, 'builtin-colorful-silk');
+    const start = countdownStart('2026-11-29', '10:30', 300)!;
+    assert.equal(start.getHours(), 10);
+    assert.equal(start.getMinutes(), 25);
+  });
+});

@@ -10,3 +10,4 @@ export * from './themes.js';
 export * from './backgrounds.js';
 export * from './sectionLabels.js';
 export * from './lyricFlow.js';
+export * from './serviceSections.js';

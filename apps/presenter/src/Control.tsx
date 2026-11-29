@@ -36,6 +36,7 @@ import {
   Wifi,
   WifiOff,
   X,
+  Music2,
 } from 'lucide-react';
 import type {
   CachedService,
@@ -65,6 +66,9 @@ import {
   setThemeOverrides,
   setSectionColors,
   mainTextElement,
+  serviceSectionsFor,
+  countdownStart,
+  formatClockDuration,
   BUILT_IN_BACKGROUNDS,
   slideText,
 } from '@anthem/shared';
@@ -75,7 +79,7 @@ import { formatDate } from './format';
 import { FlowWorkspace } from './FlowWorkspace';
 import { AudiencePanel } from './AudiencePanel';
 import { FontFaceStyles } from './FontFaceStyles';
-import { ApiError, getMe, getServices, login, normalizeServer, serverRequest, spotifyPause, spotifyPlay, uploadAudio } from './api';
+import { ApiError, getMe, getServices, login, normalizeServer, serverRequest, spotifyNowPlaying, spotifySectionResume, spotifySectionStart, spotifySectionStop, uploadAudio } from './api';
 import { ArrangementPanel } from './ArrangementPanel';
 import type { CachedSummary, OscConfig, OutputProfile, PendingRecording, RemoteCommand, SyncProgress } from './global';
 
@@ -210,6 +214,8 @@ export function Control() {
   const [startedAt, setStartedAt] = useState<string | null>(null);
   const [testPattern, setTestPattern] = useState<'grid' | 'focus' | 'color' | null>(null);
   const [flowPhase, setFlowPhase] = useState<ServiceSection | null>(null);
+  // Seconds into the countdown video when the show reached it late.
+  const [countdownOffset, setCountdownOffset] = useState(0);
   const [countdownTo, setCountdownTo] = useState<string | null>(null);
   const [quickSlide, setQuickSlide] = useState<Slide | null>(null);
   const [verseCatchUp, setVerseCatchUp] = useState<{
@@ -605,10 +611,57 @@ export function Control() {
     flash(`Updated to v${result.version}.`);
   }, [pendingUpdate, live]);
 
+  // Service sections: which parts are on, the countdown video, loop timing and music.
+  const sectionConfig = useMemo(
+    () => (loaded ? serviceSectionsFor(loaded.snapshot.service, loaded.snapshot.items) : null),
+    [loaded],
+  );
+  const countdownStartsAt = useMemo(() => {
+    if (!loaded || !sectionConfig?.countdown.enabled || !sectionConfig.countdown.mediaId) return null;
+    return countdownStart(loaded.snapshot.service.serviceDate, loaded.snapshot.service.serviceTime, sectionConfig.countdown.seconds);
+  }, [loaded, sectionConfig]);
+
   const slides: PresenterSlide[] = useMemo(() => {
     if (!loaded) return [];
     const sectionOrder: Record<ServiceSection, number> = { pre: 0, warmup: 1, service: 2, post: 3 };
-    const ordered = loaded.snapshot.items
+    const config = sectionConfig;
+    const on = (section: ServiceSection) =>
+      !config || section === 'service' ? true : section === 'pre' ? config.pre.enabled : section === 'warmup' ? config.countdown.enabled : config.post.enabled;
+    let sourceItems = loaded.snapshot.items.filter((item) => on(item.section ?? 'service'));
+    // Post-Service can loop the Pre-Service items.
+    if (config?.post.enabled && config.post.sameAsPre) {
+      sourceItems = [
+        ...sourceItems.filter((item) => item.section !== 'post'),
+        ...loaded.snapshot.items.filter((item) => item.section === 'pre').map((item) => ({ ...item, id: `${item.id}~post`, section: 'post' as const })),
+      ];
+    }
+    // The countdown video: one slide, first in the Countdown section, played once.
+    if (config?.countdown.enabled && config.countdown.mediaId) {
+      const countdownSlide = createSlide('midnight', {
+        id: '__countdown-slide',
+        label: 'Countdown',
+        elements: [],
+        background: { type: 'media', mediaId: config.countdown.mediaId, fit: 'cover', overlayColor: '#000000', overlayOpacity: 0 },
+      });
+      sourceItems = [
+        ...sourceItems,
+        {
+          id: '__countdown',
+          serviceId: loaded.snapshot.service.id,
+          position: -1,
+          section: 'warmup' as const,
+          type: 'media' as const,
+          title: `${formatClockDuration(config.countdown.seconds)} Countdown`,
+          sourceId: null,
+          slides: [countdownSlide],
+          notes: '',
+          meta: {},
+          createdAt: '',
+          updatedAt: '',
+        },
+      ];
+    }
+    const ordered = sourceItems
       .slice()
       .sort(
         (a, b) =>
@@ -631,7 +684,11 @@ export function Control() {
         };
       });
     // Slides without their own background carry over the item's or the previous one.
-    return resolveSlideBackgrounds(ordered)
+    // The countdown video never carries over into the next section's slides.
+    const countdownAt = ordered.findIndex((item) => item.id === '__countdown');
+    const resolvedOthers = resolveSlideBackgrounds(ordered.filter((item) => item.id !== '__countdown'));
+    const resolved = countdownAt >= 0 ? [...resolvedOthers.slice(0, countdownAt), ordered[countdownAt]!, ...resolvedOthers.slice(countdownAt)] : resolvedOthers;
+    return resolved
       .flatMap((item) => {
         return item.slides.map((slide) => ({
           itemId: item.id,
@@ -643,7 +700,7 @@ export function Control() {
           slide,
         }));
       });
-  }, [loaded, presentationLayout.scriptureLines, presentationLayout.fontScale, presentationLayout.enabled, arrangementOverrides]);
+  }, [loaded, sectionConfig, presentationLayout.scriptureLines, presentationLayout.fontScale, presentationLayout.enabled, arrangementOverrides]);
 
   // Load this service's remembered arrangement changes.
   useEffect(() => {
@@ -712,8 +769,11 @@ export function Control() {
         values[media.id] = { start: media.trimStart, end: media.trimEnd };
       }
     }
+    // A countdown that started late begins part-way in, so it still ends at the service time.
+    const countdownMedia = sectionConfig?.countdown.mediaId;
+    if (countdownMedia && countdownOffset > 0.5 && flowPhase === 'warmup') values[countdownMedia] = { start: countdownOffset, end: 0 };
     return values;
-  }, [loaded]);
+  }, [loaded, sectionConfig, countdownOffset, flowPhase]);
 
   const fontFaces = useMemo(
     () =>
@@ -757,11 +817,13 @@ export function Control() {
   const duckActive = audioDuckEnabled && (audioDucked || (currentHasVideo && !videoPaused));
   const effectiveAudioVolume = Math.max(0, Math.min(1, audioVolume * (duckActive ? audioDuckLevel : 1)));
 
+  const hasCountdownVideo = slides.some((slide) => slide.itemId === '__countdown');
   const loopIndexes = useMemo(() => {
+    if (flowPhase === 'warmup' && hasCountdownVideo) return [] as number[];
     if (flowPhase === 'pre' || flowPhase === 'warmup') {
       return slides
-        .map((slide, slideIndex) => ({ section: slide.itemSection, slideIndex }))
-        .filter((entry) => entry.section === 'pre' || entry.section === 'warmup')
+        .map((slide, slideIndex) => ({ section: slide.itemSection, slideIndex, itemId: slide.itemId }))
+        .filter((entry) => (entry.section === 'pre' || entry.section === 'warmup') && entry.itemId !== '__countdown')
         .map((entry) => entry.slideIndex);
     }
     if (flowPhase === 'post') {
@@ -785,10 +847,32 @@ export function Control() {
   // text slides hold for the loop interval; a video item plays to its end.
   useEffect(() => {
     if (!live || black || quickSlide || loopIndexes.length < 2 || currentIsVideoItem) return;
-    const timer = window.setTimeout(advanceLoop, loopSeconds * 1000);
+    // Each loop's own timing (Service sections settings), else the presenter's loop interval.
+    const seconds = (flowPhase === 'post' ? sectionConfig?.post.advanceSeconds : sectionConfig?.pre.advanceSeconds) ?? loopSeconds;
+    const slideSeconds = slides[index]?.slide.autoAdvanceSeconds;
+    const timer = window.setTimeout(advanceLoop, (slideSeconds && slideSeconds > 0 ? slideSeconds : seconds) * 1000);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live, black, quickSlide, loopIndexes, loopSeconds, index, currentIsVideoItem]);
+  }, [live, black, quickSlide, loopIndexes, loopSeconds, index, currentIsVideoItem, sectionConfig, flowPhase]);
+
+  // Countdown: at its start time (service time minus its length) the show moves from the
+  // Pre-Service loop to the countdown video, which ends exactly at the service time. Going
+  // live late starts the video part-way through so it still ends on time.
+  useEffect(() => {
+    if (!live || !countdownStartsAt || flowPhase !== 'pre') return;
+    const timer = window.setInterval(() => {
+      if (Date.now() < countdownStartsAt.getTime()) return;
+      const countdownIndex = slides.findIndex((slide) => slide.itemId === '__countdown');
+      if (countdownIndex < 0) return;
+      setCountdownOffset(Math.max(0, (Date.now() - countdownStartsAt.getTime()) / 1000));
+      setFlowPhase('warmup');
+      setIndex(countdownIndex);
+      setCountdownTo(null);
+      flash('Countdown started.');
+    }, 500);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, countdownStartsAt, flowPhase, slides]);
 
   // Per-slide auto-advance set in the editor.
   const slideAutoSeconds = current?.slide.autoAdvanceSeconds ?? 0;
@@ -1037,28 +1121,86 @@ export function Control() {
     }
   }, [outputsOpen, live]);
 
+  // Which section's music should be playing now (the countdown fades the Pre-Service music out).
+  const musicSection: 'pre' | 'post' | null =
+    live && flowPhase === 'pre' && sectionConfig?.pre.spotify ? 'pre' : live && flowPhase === 'post' && sectionConfig?.post.spotify ? 'post' : null;
+  const [musicPaused, setMusicPaused] = useState(false);
+  const [nowPlaying, setNowPlaying] = useState<{ isPlaying: boolean; track: string; artist: string } | null>(null);
+  const musicActiveRef = useRef<'pre' | 'post' | null>(null);
+
+  // A new section clears a manual pause.
   useEffect(() => {
-    if (!loaded || !token) return;
-    const shouldPlaySpotify = live && (flowPhase === 'pre' || flowPhase === 'warmup' || flowPhase === 'post');
-    if (shouldPlaySpotify && !spotifyActiveRef.current) {
-      spotifyActiveRef.current = true;
-      void spotifyPlay(serverUrl, token, loaded.snapshot.service.id)
-        .then((data) => flash(`Spotify playing${data.playlist ? `: ${data.playlist}` : ''}.`))
-        .catch((caught) => {
-          spotifyActiveRef.current = false;
-          setNotice(`Spotify: ${caught instanceof Error ? caught.message : 'playback unavailable'}`);
-        });
-    } else if (!shouldPlaySpotify && spotifyActiveRef.current) {
-      spotifyActiveRef.current = false;
-      void spotifyPause(serverUrl, token).catch(() => undefined);
-    }
-  }, [live, flowPhase, loaded, token, serverUrl]);
+    setMusicPaused(false);
+  }, [flowPhase]);
 
   useEffect(() => {
+    if (!loaded || !token || !online) return;
+    const want = musicPaused ? null : musicSection;
+    const active = musicActiveRef.current;
+    if (want === active) return;
+    const serviceId = loaded.snapshot.service.id;
+    void (async () => {
+      // Never blocks the slides: every Spotify problem is just a notice.
+      try {
+        if (active) {
+          musicActiveRef.current = null;
+          await spotifySectionStop(serverUrl, token, sectionConfig?.[active].spotify?.fadeOutMs ?? 4000);
+        }
+        if (want) {
+          musicActiveRef.current = want;
+          const data = await spotifySectionStart(serverUrl, token, serviceId, want);
+          flash(`Spotify: ${data.playlist || 'playlist'} fading in${data.device ? ` on ${data.device}` : ''}.${data.note ? ` ${data.note}` : ''}`);
+        }
+      } catch (caught) {
+        if (want) musicActiveRef.current = null;
+        setNotice(`Spotify: ${caught instanceof Error ? caught.message : 'playback unavailable'}`);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [musicSection, musicPaused, loaded, token, online, serverUrl]);
+
+  // What's playing, while section music is on.
+  useEffect(() => {
+    if (!token || (!musicActiveRef.current && !musicPaused)) {
+      setNowPlaying(null);
+      return;
+    }
+    let cancelled = false;
+    const poll = () =>
+      void spotifyNowPlaying(serverUrl, token)
+        .then((data) => !cancelled && setNowPlaying(data))
+        .catch(() => undefined);
+    poll();
+    const timer = window.setInterval(poll, 8000);
     return () => {
-      if (spotifyActiveRef.current && token) {
-        spotifyActiveRef.current = false;
-        void spotifyPause(serverUrl, token).catch(() => undefined);
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [musicSection, musicPaused, token, serverUrl]);
+
+  function toggleMusic() {
+    if (!token) return;
+    const section = musicSection;
+    if (!musicPaused) {
+      // Pause: quick fade out; the section won't restart it until Resume or the next section.
+      setMusicPaused(true);
+      musicActiveRef.current = null;
+      void spotifySectionStop(serverUrl, token, 1200).catch((caught) => setNotice(`Spotify: ${caught instanceof Error ? caught.message : 'could not pause'}`));
+    } else {
+      setMusicPaused(false);
+      musicActiveRef.current = section;
+      void spotifySectionResume(serverUrl, token, 1500, (section && sectionConfig?.[section].spotify?.volume) || 70).catch((caught) =>
+        setNotice(`Spotify: ${caught instanceof Error ? caught.message : 'could not resume'}`),
+      );
+    }
+  }
+
+  // Leaving the presenter: fade the music out.
+  useEffect(() => {
+    return () => {
+      if (musicActiveRef.current && token) {
+        musicActiveRef.current = null;
+        void spotifySectionStop(serverUrl, token, 1500).catch(() => undefined);
       }
     };
   }, [serverUrl, token]);
@@ -1756,7 +1898,11 @@ export function Control() {
       setError('Open an audience output before starting the service flow.');
       return;
     }
-    const firstPre = slides.findIndex((slide) => slide.itemSection === 'pre' || slide.itemSection === 'warmup');
+    const countdownIndex = slides.findIndex((slide) => slide.itemId === '__countdown');
+    const inCountdown = countdownIndex >= 0 && countdownStartsAt !== null && Date.now() >= countdownStartsAt.getTime();
+    const preOnly = slides.findIndex((slide) => slide.itemSection === 'pre' || (slide.itemSection === 'warmup' && slide.itemId !== '__countdown'));
+    const firstPre = inCountdown ? countdownIndex : preOnly;
+    if (inCountdown && countdownStartsAt) setCountdownOffset(Math.max(0, (Date.now() - countdownStartsAt.getTime()) / 1000));
     const firstService = slides.findIndex((slide) => slide.itemSection === 'service');
     const beforeService = serviceTarget ? Date.now() < serviceTarget.getTime() : false;
     setError('');
@@ -2488,8 +2634,25 @@ export function Control() {
     ? songArrangementsOf(currentSongItem, arrangementOverrides[currentSongItem.id])
     : null;
 
+  const musicControls =
+    musicSection || musicPaused ? (
+      <div className="music-controls" aria-label="Section music">
+        <span className="music-state">
+          <Music2 size={14} />
+          <span>
+            <strong>{musicPaused ? 'Music paused' : nowPlaying?.isPlaying ? 'Playing' : 'Starting music…'}</strong>
+            {nowPlaying?.track ? <em>{nowPlaying.track}{nowPlaying.artist ? ` · ${nowPlaying.artist}` : ''}</em> : null}
+          </span>
+        </span>
+        <button type="button" className={`p-button small ${musicPaused ? 'primary' : ''}`} onClick={toggleMusic} disabled={!token || !online}>
+          {musicPaused ? 'Resume music' : 'Pause music'}
+        </button>
+      </div>
+    ) : null;
+
   const liveTools = (
     <>
+      {musicControls}
       <button type="button" className={quickSlide ? 'active' : ''} onClick={quickSlide ? clearQuickScreen : openQuickScreen}>
         <Sparkles size={14} /> {quickSlide ? 'Close quick screen' : 'Quick screen'}
       </button>

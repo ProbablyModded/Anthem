@@ -24,6 +24,8 @@ import {
   applySlideStyle,
   findSlideStyle,
   isBuiltInBackgroundId,
+  sanitizeServiceSections,
+  serviceSectionsFor,
   createSlidesFromSong,
   sanitizeSlides,
 } from '@anthem/shared';
@@ -796,6 +798,13 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
       updates.push('spotify_playlist_name = ?');
       values.push(typeof body.spotifyPlaylistName === 'string' ? body.spotifyPlaylistName.slice(0, 300) : '');
     }
+    if (body.sections !== undefined) {
+      // Service sections (Pre-Service, Countdown, Service, Post-Service) live in services.meta.
+      const current = serviceById(id);
+      const meta = { ...(current?.meta ?? {}), sections: sanitizeServiceSections(body.sections) };
+      updates.push('meta = ?');
+      values.push(JSON.stringify(meta));
+    }
     if (['draft', 'in_review', 'ready', 'archived'].includes(String(body.status))) {
       updates.push('status = ?');
       values.push(String(body.status));
@@ -816,6 +825,31 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
     const result = db.prepare('DELETE FROM services WHERE id = ?').run(id);
     if (Number(result.changes) === 0) return reply.code(404).send({ error: 'Service not found.' });
     return { ok: true };
+  });
+
+  /** "Duplicate from Pre-Service": copies every Pre-Service item into Post-Service (new items). */
+  app.post('/api/services/:id/sections/copy-pre-to-post', { preHandler: requireRole('admin', 'editor') }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const service = serviceById(id);
+    if (!service) return reply.code(404).send({ error: 'Service not found.' });
+    const items = itemsFor(id);
+    const pre = items.filter((item) => item.section === 'pre');
+    if (pre.length === 0) return reply.code(400).send({ error: 'There are no Pre-Service items to copy.' });
+    const now = new Date().toISOString();
+    let position = items.reduce((max, item) => Math.max(max, item.position), 0);
+    const insert = db.prepare(
+      `INSERT INTO service_items
+       (id, service_id, position, section, type, title, source_id, slides, notes, meta, created_at, updated_at)
+       VALUES (?, ?, ?, 'post', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    transaction(() => {
+      for (const item of pre) {
+        position += 1;
+        insert.run(randomUUID(), id, position, item.type, item.title, item.sourceId, JSON.stringify(item.slides), item.notes, JSON.stringify(item.meta ?? {}), now, now);
+      }
+    });
+    bumpService(id);
+    return { items: itemsFor(id), service: serviceById(id) };
   });
 
   app.post('/api/services/:id/items', { preHandler: requireRole('admin', 'editor') }, async (request, reply) => {
@@ -1117,6 +1151,9 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const mediaIds = collectServiceMediaIds(items);
+    // The countdown video lives in the service's section settings, not on a slide.
+    const countdownMedia = serviceSectionsFor(service, items).countdown;
+    if (countdownMedia.enabled && countdownMedia.mediaId && !mediaIds.includes(countdownMedia.mediaId)) mediaIds.push(countdownMedia.mediaId);
     const media: Media[] = [];
     const notReady: string[] = [];
     for (const mediaId of mediaIds) {

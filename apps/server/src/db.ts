@@ -469,6 +469,14 @@ function migrate(): void {
       PRAGMA user_version = 20;
     `);
   }
+
+  if (version < 21) {
+    // Per-service settings as JSON (service sections: enabled, countdown, loops, Spotify).
+    db.exec(`
+      ALTER TABLE services ADD COLUMN meta TEXT NOT NULL DEFAULT '{}';
+      PRAGMA user_version = 21;
+    `);
+  }
 }
 
 migrate();

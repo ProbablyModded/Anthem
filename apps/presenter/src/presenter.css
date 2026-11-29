@@ -739,3 +739,12 @@ input[type="color"]::-webkit-color-swatch { border: none; border-radius: 5px; }
 
 /* A new background waits invisibly (no fade yet) until its first frame is ready. */
 .output-background.loading { opacity: 0; animation: none; }
+
+/* Service order: section headings and music controls */
+.cue-section-heading { margin: 10px 2px 4px; font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.cue-section-heading.section-pre, .cue-section-heading.section-post { color: #86efac; }
+.music-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 9px; border: 1px solid rgba(74, 222, 128, 0.3); background: var(--panel-2, #151a24); grid-column: 1 / -1; }
+.music-state { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.music-state span { display: flex; flex-direction: column; min-width: 0; }
+.music-state strong { font-size: 12px; }
+.music-state em { font-style: normal; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
