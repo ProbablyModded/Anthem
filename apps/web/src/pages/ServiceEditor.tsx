@@ -55,6 +55,7 @@ import {
   ChevronRight,
   Settings2,
   Video,
+  X,
 } from 'lucide-react';
 import type {
   Comment,
@@ -107,7 +108,7 @@ import {
   scriptureTextElement,
   slideText,
 } from '@anthem/shared';
-import { api, ApiError, formatDate, formatDateTime, mediaFileUrl, mediaThumbUrl, withBuiltInBackgrounds } from '../api';
+import { api, ApiError, formatDate, formatDateTime, mediaFileUrl, mediaThumbUrl, uploadMedia, withBuiltInBackgrounds } from '../api';
 import { SlideView, backgroundMenuEntries, rememberBackground, useContextMenu, type BackgroundChoice, type ContextMenuEntry } from '@anthem/renderer';
 import { useAuth } from '../auth';
 import { Field, Modal, Spinner, useToast } from '../components/ui';
@@ -295,6 +296,10 @@ export function ServiceEditor() {
   // Drag and drop of items between and within service sections.
   const [dragItemId, setDragItemId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ section: ServiceSection; beforeId: string | null } | null>(null);
+  // + → Import media…: the hidden file input, the section it adds to, and upload progress.
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const importSectionRef = useRef<ServiceSection>('service');
+  const [uploads, setUploads] = useState<Array<{ key: string; name: string; percent: number; done?: boolean; error?: string }>>([]);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -1634,6 +1639,55 @@ export function ServiceEditor() {
     }
   }
 
+  /** + → Import media…: pick files for a section (countdown: one video). */
+  function startImport(section: ServiceSection) {
+    const input = importInputRef.current;
+    if (!input) return;
+    importSectionRef.current = section;
+    input.accept = section === 'warmup' ? 'video/*' : 'image/*,video/*';
+    input.multiple = section !== 'warmup';
+    input.value = '';
+    input.click();
+  }
+
+  /**
+   * Uploads files through the normal media upload (originals kept, nothing re-compressed), adds them
+   * to the media library and recent backgrounds, and puts each one at the end of the section.
+   */
+  async function importFiles(files: File[], section: ServiceSection) {
+    const wanted = files.filter((file) => (section === 'warmup' ? file.type.startsWith('video/') : /^(image|video)\//.test(file.type)));
+    if (wanted.length < files.length) notify(section === 'warmup' ? 'The countdown needs a video file.' : 'Only pictures and videos can be added here.', 'error');
+    if (wanted.length === 0) return;
+    await flushSave();
+    for (const file of section === 'warmup' ? wanted.slice(0, 1) : wanted) {
+      const key = `${file.name}-${file.size}-${Date.now()}`;
+      setUploads((current) => [...current, { key, name: file.name, percent: 0 }]);
+      try {
+        const { media: uploaded } = await uploadMedia(file, (percent) =>
+          setUploads((current) => current.map((entry) => (entry.key === key ? { ...entry, percent } : entry))),
+        );
+        setMedia((current) => [uploaded, ...current.filter((entry) => entry.id !== uploaded.id)]);
+        rememberBackground(uploaded.id);
+        if (section === 'warmup') {
+          const seconds = uploaded.duration > 0 ? Math.round(uploaded.duration) : sections.countdown.seconds;
+          saveSections({ ...sections, countdown: { ...sections.countdown, enabled: true, mediaId: uploaded.id, seconds } });
+        } else {
+          const data = await api<{ item: ServiceItem; service: Service }>(`/api/services/${serviceId}/items`, {
+            method: 'POST',
+            body: { type: 'media', section, sourceId: uploaded.id, themeId: 'midnight' },
+          });
+          setItems((list) => sortItems([...list, data.item]));
+          setService(data.service);
+        }
+        setUploads((current) => current.map((entry) => (entry.key === key ? { ...entry, percent: 100, done: true } : entry)));
+        window.setTimeout(() => setUploads((current) => current.filter((entry) => entry.key !== key)), 2500);
+      } catch (caught) {
+        const message = caught instanceof Error ? caught.message : 'Upload failed.';
+        setUploads((current) => current.map((entry) => (entry.key === key ? { ...entry, error: message } : entry)));
+      }
+    }
+  }
+
   async function removeItem(item: ServiceItem) {
     if (!window.confirm(`Remove “${item.title}” from the service?`)) return;
     if (item.id !== currentItemRef.current?.id) {
@@ -1921,6 +1975,12 @@ export function ServiceEditor() {
         key={kind}
         aria-label={labels[kind]}
         onDragOver={(event) => {
+          // Files from the computer: imported into this section.
+          if (canEdit && event.dataTransfer.types.includes('Files') && !event.dataTransfer.types.includes('application/x-anthem-media')) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'copy';
+            return;
+          }
           if (!event.dataTransfer.types.includes('application/x-anthem-item')) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = 'move';
@@ -1932,7 +1992,14 @@ export function ServiceEditor() {
         }}
         onDrop={(event) => {
           const draggedId = event.dataTransfer.getData('application/x-anthem-item');
-          if (!draggedId) return;
+          if (!draggedId) {
+            const files = Array.from(event.dataTransfer.files ?? []);
+            if (canEdit && files.length > 0) {
+              event.preventDefault();
+              void importFiles(files, sectionOf[kind]);
+            }
+            return;
+          }
           event.preventDefault();
           setDragItemId(null);
           setDropTarget(null);
@@ -1969,24 +2036,27 @@ export function ServiceEditor() {
               aria-label={`Add to ${labels[kind]}`}
               onClick={(event) => {
                 event.stopPropagation();
-                if (kind === 'countdown') {
-                  setPicker('countdown');
-                } else if (kind === 'service') {
-                  setAddSection('service');
-                  setAddOpen(true);
-                } else {
-                  const loop = kind;
-                  openContextMenu(event, () => [
-                    { label: 'Picture or video…', onSelect: () => setPicker(loop === 'pre' ? 'loop-pre' : 'loop-post') },
-                    {
-                      label: 'Slides, song or other item…',
-                      onSelect: () => {
-                        setAddSection(loop);
-                        setAddOpen(true);
-                      },
-                    },
-                  ]);
-                }
+                const section = sectionOf[kind];
+                openContextMenu(event, () =>
+                  kind === 'countdown'
+                    ? [
+                        { label: 'Import a countdown video…', onSelect: () => startImport(section) },
+                        { label: 'Choose from the media library…', onSelect: () => setPicker('countdown') },
+                      ]
+                    : [
+                        { label: 'Import media…', hint: 'from this computer', onSelect: () => startImport(section) },
+                        ...(kind === 'service'
+                          ? []
+                          : [{ label: 'Picture or video from the library…', onSelect: () => setPicker(kind === 'pre' ? 'loop-pre' : 'loop-post') }]),
+                        {
+                          label: kind === 'service' ? 'Add item…' : 'Slides, song or other item…',
+                          onSelect: () => {
+                            setAddSection(section);
+                            setAddOpen(true);
+                          },
+                        },
+                      ],
+                );
               }}
             >
               <Plus size={13} />
@@ -4351,6 +4421,39 @@ export function ServiceEditor() {
         ) : null}
         <p className="muted" style={{ fontSize: 11, margin: '6px 0 0' }}>Ctrl+Enter saves. Changes reach the booth when you publish.</p>
       </Modal>
+
+      <input
+        ref={importInputRef}
+        type="file"
+        hidden
+        data-testid="section-import-input"
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          if (files.length > 0) void importFiles(files, importSectionRef.current);
+        }}
+      />
+      {uploads.length > 0 ? (
+        <div className="section-uploads" role="status" aria-live="polite">
+          {uploads.map((entry) => (
+            <div className={`section-upload ${entry.error ? 'has-error' : entry.done ? 'is-done' : ''}`} key={entry.key}>
+              <span className="section-upload-name">{entry.name}</span>
+              {entry.error ? (
+                <>
+                  <span className="section-upload-error">{entry.error}</span>
+                  <button type="button" className="tiny-button" aria-label="Dismiss" onClick={() => setUploads((current) => current.filter((item) => item.key !== entry.key))}>
+                    <X size={12} />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="section-upload-bar"><span style={{ width: `${entry.percent}%` }} /></span>
+                  <span className="section-upload-percent">{entry.done ? 'Added' : `${entry.percent}%`}</span>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       <MediaPicker
         open={Boolean(picker)}

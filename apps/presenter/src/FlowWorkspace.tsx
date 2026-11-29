@@ -4,7 +4,9 @@ import {
   ArrowRight,
   Eye,
   EyeOff,
+  Clock,
   Image as ImageIcon,
+  ListOrdered,
   LayoutGrid,
   Monitor,
   Music2,
@@ -17,6 +19,14 @@ import type { MediaKind, PresenterSlide } from '@anthem/shared';
 import { BUILT_IN_BACKGROUNDS, DEFAULT_LYRIC_FLOW, groupColor, groupShortLabel, mainTextElement, mergeLyricFlow, slideText, type LyricFlowSettings, type Slide } from '@anthem/shared';
 import { SlideView, backgroundMenuEntries, useContextMenu, type BackgroundChoice, type ContextMenuEntry } from '@anthem/renderer';
 import { LogoScreen } from './Output';
+
+/** Service sections, in the order and with the names the editor's Plan panel uses. */
+const SECTION_CARDS: Array<{ section: 'pre' | 'warmup' | 'service' | 'post'; title: string; icon: ReactNode }> = [
+  { section: 'pre', title: 'Pre-Service Loop', icon: <ImageIcon size={13} /> },
+  { section: 'warmup', title: 'Pre-Service Countdown', icon: <Clock size={13} /> },
+  { section: 'service', title: 'Service', icon: <ListOrdered size={13} /> },
+  { section: 'post', title: 'Post-Service Loop', icon: <ImageIcon size={13} /> },
+];
 
 const ZOOM_MIN = 140;
 const ZOOM_MAX = 520;
@@ -301,31 +311,50 @@ export function FlowWorkspace({
       <aside className="cue-service-order" aria-label="Service order">
         <div className="cue-eyebrow">Service order</div>
         <nav className="cue-service-list">
-          {groups.map((group, groupIndex) => {
-            const selected = group.itemId === currentItemId;
-            const groupLive = group.itemId === currentItemId && onAir;
-            // Section headers, as in the editor: Pre-Service Loop, Countdown, Service, Post-Service Loop.
-            const sectionTitle = { pre: 'Pre-Service Loop', warmup: 'Pre-Service Countdown', service: 'Service', post: 'Post-Service Loop' }[group.section ?? 'service'];
-            const newSection = groupIndex === 0 || groups[groupIndex - 1]!.section !== group.section;
+          {/* The four service sections as shaded cards, in the editor's order and look. */}
+          {SECTION_CARDS.map((card) => {
+            const sectionGroups = groups.filter((group) => (group.section ?? 'service') === card.section);
+            const holdsLive = sectionGroups.some((group) => group.itemId === currentItemId && onAir);
             return (
-              <Fragment key={group.itemId}>
-              {newSection ? <div className={`cue-section-heading section-${group.section ?? 'service'}`}>{sectionTitle}</div> : null}
-              <button
-                type="button"
-                key={group.itemId}
-                className={`cue-service-item ${selected ? 'selected' : ''}`}
-                onClick={() => selectGroup(group)}
-                onContextMenu={(event) => openMenu(event, () => itemMenu(group))}
-                aria-pressed={selected}
+              <section
+                key={card.section}
+                className={`cue-section-card section-${card.section} ${sectionGroups.length === 0 ? 'is-empty' : ''} ${holdsLive ? 'is-live' : ''}`}
+                aria-label={card.title}
               >
-                <span className="cue-index">{String(groupIndex + 1).padStart(2, '0')}</span>
-                <span className="cue-item-copy">
-                  <strong>{group.title}</strong>
-                  <span>{group.type}</span>
-                  {groupLive ? <em>● ON AIR</em> : null}
-                </span>
-              </button>
-              </Fragment>
+                <header className="cue-section-card-head">
+                  <span className="cue-section-card-icon">{card.icon}</span>
+                  <span className="cue-section-card-title">{card.title}</span>
+                  {sectionGroups.length > 0 ? <span className="cue-section-card-count">{sectionGroups.length}</span> : null}
+                </header>
+                {sectionGroups.length === 0 ? (
+                  <p className="cue-section-card-empty">{card.section === 'service' ? 'No items' : 'Off or empty'}</p>
+                ) : (
+                  <div className="cue-section-card-body">
+                    {sectionGroups.map((group) => {
+                      const groupIndex = groups.indexOf(group);
+                      const selected = group.itemId === currentItemId;
+                      const groupLive = selected && onAir;
+                      return (
+                        <button
+                          type="button"
+                          key={group.itemId}
+                          className={`cue-service-item ${selected ? 'selected' : ''}`}
+                          onClick={() => selectGroup(group)}
+                          onContextMenu={(event) => openMenu(event, () => itemMenu(group))}
+                          aria-pressed={selected}
+                        >
+                          <span className="cue-index">{String(groupIndex + 1).padStart(2, '0')}</span>
+                          <span className="cue-item-copy">
+                            <strong>{group.title}</strong>
+                            <span>{group.type}</span>
+                            {groupLive ? <em>● ON AIR</em> : null}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
             );
           })}
         </nav>

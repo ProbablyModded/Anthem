@@ -1269,3 +1269,14 @@ input[type="color"]::-moz-color-swatch { border: none; border-radius: 5px; }
 .service-template-row { flex-wrap: wrap; }
 .service-template-value { font-size: 11px; flex: 1 1 auto; min-width: 0; }
 .service-template-value strong { color: var(--text); }
+
+/* + → Import media…: upload progress, bottom-left of the editor. */
+.section-uploads { position: fixed; left: 16px; bottom: 16px; z-index: 80; width: 320px; display: flex; flex-direction: column; gap: 6px; }
+.section-upload { display: grid; grid-template-columns: 1fr 90px 40px; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4); font-size: 11px; }
+.section-upload-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.section-upload-bar { height: 5px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
+.section-upload-bar span { display: block; height: 100%; background: var(--accent); transition: width 150ms ease; }
+.section-upload-percent { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.section-upload.is-done .section-upload-percent { color: var(--success, #4ade80); }
+.section-upload.has-error { grid-template-columns: 1fr auto; border-color: rgba(248, 113, 113, 0.5); }
+.section-upload-error { grid-column: 1 / -1; color: var(--danger, #f87171); }

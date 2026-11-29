@@ -797,3 +797,16 @@ input[type="color"]::-webkit-color-swatch { border: none; border-radius: 5px; }
 .screens-shape select { width: 140px; }
 .screens-shape em { flex: 1 1 200px; font-style: normal; font-size: 10px; color: var(--muted); line-height: 1.4; }
 .lyric-flow-note { margin: 6px 0 0; color: var(--muted); font-size: 10px; line-height: 1.4; }
+
+/* Service order: the four service sections as shaded cards (same look as the editor's Plan panel). */
+.cue-service-list { gap: 10px; }
+.cue-section-card { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.cue-section-card.section-pre, .cue-section-card.section-post { border-color: rgba(74, 222, 128, 0.28); }
+.cue-section-card.is-empty { opacity: 0.55; }
+.cue-section-card.is-live { box-shadow: 0 0 0 1px rgba(240, 163, 94, 0.35); }
+.cue-section-card-head { display: flex; align-items: center; gap: 8px; padding: 9px 10px; }
+.cue-section-card-icon { display: inline-flex; color: var(--muted); }
+.cue-section-card-title { flex: 1; font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.cue-section-card-count { font-size: 10px; color: var(--muted); background: var(--panel-2); border-radius: 999px; padding: 1px 7px; }
+.cue-section-card-body { padding: 0 6px 6px; display: flex; flex-direction: column; gap: 3px; }
+.cue-section-card-empty { margin: 0; padding: 0 12px 10px; font-size: 11px; color: var(--muted-2); }
