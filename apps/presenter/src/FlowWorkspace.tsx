@@ -14,7 +14,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { MediaKind, PresenterSlide } from '@anthem/shared';
-import { BUILT_IN_BACKGROUNDS, DEFAULT_LYRIC_FLOW, groupColor, mainTextElement, mergeLyricFlow, slideText, type LyricFlowSettings, type Slide } from '@anthem/shared';
+import { BUILT_IN_BACKGROUNDS, DEFAULT_LYRIC_FLOW, groupColor, groupShortLabel, mainTextElement, mergeLyricFlow, slideText, type LyricFlowSettings, type Slide } from '@anthem/shared';
 import { SlideView, useContextMenu, type ContextMenuEntry } from '@anthem/renderer';
 import { LogoScreen } from './Output';
 
@@ -227,7 +227,9 @@ export function FlowWorkspace({
   const next = slides[index + 1] ?? null;
   const currentItemId = current?.itemId ?? '';
   const activeGroup = groups.find((group) => group.itemId === currentItemId) ?? groups[0] ?? null;
-  const visibleGroups = layout === 'single' && activeGroup ? [activeGroup] : groups;
+  // Single item shows one item, but every item's deck stays mounted (hidden): switching items
+  // then never remounts thumbnails, so their video backgrounds don't reload or flash black.
+  const isHiddenGroup = (group: FlowItem) => layout === 'single' && activeGroup !== null && group.itemId !== activeGroup.itemId;
   const currentGroupIndex = groups.findIndex((group) => group.itemId === currentItemId);
   const onAir = live && !black && !logoScreen;
 
@@ -386,13 +388,14 @@ export function FlowWorkspace({
         </div>
 
         <div className="cue-deck-scroll" ref={scrollRef}>
-          {visibleGroups.map((group) => {
+          {groups.map((group) => {
             const selectedGroup = group.itemId === currentItemId;
             const groupOnAir = selectedGroup && onAir;
             return (
               <section
                 className={`cue-song-group ${groupOnAir ? 'on-air' : ''} ${selectedGroup ? 'selected' : ''}`}
                 key={group.itemId}
+                hidden={isHiddenGroup(group)}
               >
                 <div className="cue-song-head">
                   <span className="cue-song-number">
@@ -420,6 +423,16 @@ export function FlowWorkspace({
                           onContextMenu={(event) => openMenu(event, () => cueMenu(entry.index, entry.slide))}
                           aria-label={`Show ${group.title}: ${entry.slide.label}`}
                         >
+                          {/* The section label sits above the slide: pastel by section kind for songs. */}
+                          <span className="cue-slide-head">
+                            <span
+                              className={group.type === 'song' && entry.slide.label ? 'cue-section-tag has-color' : 'cue-section-tag'}
+                              style={group.type === 'song' && entry.slide.label ? { ['--section-color' as string]: groupColor(entry.slide.label) } : undefined}
+                            >
+                              {group.type === 'song' && entry.slide.label ? <b>{groupShortLabel(entry.slide.label.replace(/\s*\(cont\.\)\s*$/i, ''))}</b> : null}
+                              {entry.slide.label || `Slide ${entry.index + 1}`}
+                            </span>
+                          </span>
                           <span className="cue-slide-screen">
                             <span className="cue-slide-words">
                               <SlideView
@@ -432,11 +445,8 @@ export function FlowWorkspace({
                               />
                             </span>
                           </span>
-                          <span
-                            className="cue-slide-foot"
-                            style={group.type === 'song' && entry.slide.label ? { boxShadow: `inset 4px 0 0 ${groupColor(entry.slide.label.replace(/\s*\(cont\.\)\s*$/i, ''))}` } : undefined}
-                          >
-                            <span>{entry.slide.label || `Slide ${entry.index + 1}`}</span>
+                          <span className="cue-slide-foot">
+                            <span />
                             {backgroundCues[entry.index] === 'inherited' ? (
                               <span className="cue-bg-tag inherited" title="Background carried over from an earlier slide">
                                 ↳ BG
@@ -469,6 +479,7 @@ export function FlowWorkspace({
                             className={group.type === 'song' && entry.slide.label ? 'cue-lyric-label has-color' : 'cue-lyric-label'}
                             style={group.type === 'song' && entry.slide.label ? { ['--section-color' as string]: groupColor(entry.slide.label) } : undefined}
                           >
+                            {group.type === 'song' && entry.slide.label ? <b>{groupShortLabel(entry.slide.label.replace(/\s*\(cont\.\)\s*$/i, ''))}</b> : null}
                             {entry.slide.label || `Slide ${entry.index + 1}`}
                           </span>
                           <span className="cue-lyric-text">{slideText(entry.slide) || '—'}</span>

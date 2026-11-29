@@ -624,6 +624,16 @@ function startWebServer() {
   });
 }
 
+// Automated checks run the app without showing windows on the operator's screen:
+// ANTHEM_PRESENTER_HIDDEN=1 keeps every window hidden and renders it offscreen at full frame rate.
+const TEST_HIDDEN = process.env.ANTHEM_PRESENTER_HIDDEN === '1';
+function hiddenForTests() {
+  return TEST_HIDDEN ? { show: false, fullscreen: false, alwaysOnTop: false } : {};
+}
+function hiddenWebPreferences() {
+  return TEST_HIDDEN ? { offscreen: true, backgroundThrottling: false } : {};
+}
+
 function loadView(win, mode, extraQuery = {}) {
   if (isDev) {
     const query = new URLSearchParams({ mode, ...extraQuery });
@@ -710,7 +720,9 @@ function createOutputWindow(display) {
     alwaysOnTop: true,
     skipTaskbar: true,
     focusable: false,
+    ...hiddenForTests(),
     webPreferences: {
+      ...hiddenWebPreferences(),
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -725,7 +737,7 @@ function createOutputWindow(display) {
   win.setIgnoreMouseEvents(true);
   win.setBounds(display.bounds);
   win.setFullScreen(true);
-  win.showInactive();
+  if (!TEST_HIDDEN) win.showInactive();
   win.webContents.setAudioMuted(false);
   win.webContents.on('did-finish-load', () => sendStateTo(win));
   win.on('unresponsive', () => {
@@ -822,7 +834,9 @@ function createPreview(displayId) {
     frame: !display,
     title: 'Anthem audience preview',
     backgroundColor: '#000000',
+    ...hiddenForTests(),
     webPreferences: {
+      ...hiddenWebPreferences(),
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -857,7 +871,9 @@ function createStage(displayId) {
     frame: !display,
     backgroundColor: '#07090d',
     alwaysOnTop: Boolean(display),
+    ...hiddenForTests(),
     webPreferences: {
+      ...hiddenWebPreferences(),
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -1520,6 +1536,49 @@ async function recordingUpload({ serverUrl, token, id }) {
   return payload;
 }
 
+// ---- Saved sign-in -------------------------------------------------------------------
+// The presenter's session token is kept on disk encrypted with the OS (Electron safeStorage:
+// DPAPI on Windows), never in localStorage, and restored on launch. The renderer re-checks it
+// with the server and falls back to the sign-in form only if it was revoked or expired.
+function sessionFile() {
+  return path.join(app.getPath('userData'), 'session.bin');
+}
+
+function readStoredSession() {
+  try {
+    const { safeStorage } = require('electron');
+    if (!safeStorage.isEncryptionAvailable() || !existsSync(sessionFile())) return null;
+    const parsed = JSON.parse(safeStorage.decryptString(fs.readFileSync(sessionFile())));
+    return parsed && typeof parsed.token === 'string' && typeof parsed.serverUrl === 'string' ? parsed : null;
+  } catch (error) {
+    appendDiagnostic('session-read', error);
+    return null;
+  }
+}
+
+function writeStoredSession(value) {
+  try {
+    const { safeStorage } = require('electron');
+    if (!value) {
+      fs.rmSync(sessionFile(), { force: true });
+      return true;
+    }
+    if (!safeStorage.isEncryptionAvailable()) return false;
+    const payload = { serverUrl: String(value.serverUrl || ''), token: String(value.token || ''), user: value.user ?? null };
+    // Write then rename, so a crash never leaves a half-written file.
+    const temp = `${sessionFile()}.tmp`;
+    fs.writeFileSync(temp, safeStorage.encryptString(JSON.stringify(payload)));
+    fs.renameSync(temp, sessionFile());
+    return true;
+  } catch (error) {
+    appendDiagnostic('session-write', error);
+    return false;
+  }
+}
+
+ipcMain.handle('session-get', () => readStoredSession());
+ipcMain.handle('session-set', (_event, value) => writeStoredSession(value ?? null));
+
 ipcMain.handle('get-displays', () => {
   const primary = screen.getPrimaryDisplay().id;
   return screen.getAllDisplays().map((display, index) => ({
@@ -1717,12 +1776,14 @@ app.whenReady().then(async () => {
   }, 5000);
 
   controlWindow = new BrowserWindow({
+    ...hiddenForTests(),
     ...(lockSize
       ? { width: lockSize.width, height: lockSize.height, useContentSize: true, maximizable: false }
       : { width: 1420, height: 900, minWidth: 1100, minHeight: 720 }),
     backgroundColor: '#0b0d12',
     title: 'Anthem Presenter',
     webPreferences: {
+      ...hiddenWebPreferences(),
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,

@@ -62,7 +62,7 @@ await app.register(multipart, {
 
 app.addHook('onRequest', async (request, reply) => {
   reply.header('X-Content-Type-Options', 'nosniff');
-  await authenticate(request);
+  await authenticate(request, reply);
 });
 
 app.addHook('onResponse', async (request, reply) => {

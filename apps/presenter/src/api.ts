@@ -61,7 +61,8 @@ export async function login(
 ): Promise<LoginResponse> {
   return serverRequest<LoginResponse>(serverUrl, '/api/auth/login', null, {
     method: 'POST',
-    body: JSON.stringify({ email, password, ...(code ? { code } : {}) }),
+    // The presenter always keeps its sign-in (90 days, renewed while in use).
+    body: JSON.stringify({ email, password, remember: true, ...(code ? { code } : {}) }),
   });
 }
 

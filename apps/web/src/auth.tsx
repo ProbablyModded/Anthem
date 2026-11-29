@@ -6,7 +6,7 @@ import { api } from './api';
 interface AuthContextValue {
   user: User | null;
   loading: boolean;
-  login: (email: string, password: string, code?: string) => Promise<void>;
+  login: (email: string, password: string, code?: string, remember?: boolean) => Promise<void>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -35,10 +35,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('anthem:unauthorized', onUnauthorized);
   }, [refresh]);
 
-  const login = useCallback(async (email: string, password: string, code?: string) => {
+  const login = useCallback(async (email: string, password: string, code?: string, remember = true) => {
     const data = await api<{ user: User }>('/api/auth/login', {
       method: 'POST',
-      body: { email, password, ...(code ? { code } : {}) },
+      body: { email, password, remember, ...(code ? { code } : {}) },
     });
     setUser(data.user);
   }, []);

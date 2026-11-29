@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type P
 import { ChevronLeft, ChevronRight, Copy, Plus, Trash2 } from 'lucide-react';
 import type { MediaKind, Slide } from '@anthem/shared';
 import { SlideThumbnail } from '@anthem/renderer';
-import { groupColor } from '@anthem/shared';
+import { groupColor, groupShortLabel } from '@anthem/shared';
 import { useSectionColors } from '../sectionColors';
 
 const THUMB_MIN = 90;
@@ -156,6 +156,7 @@ export function Filmstrip({
                   onClick={() => onSelect(slide.id)}
                   label={slide.label || `Slide ${slideIndex + 1}`}
                   labelColor={slide.sectionId && slide.label ? groupColor(slide.label) : undefined}
+                  labelBadge={slide.sectionId && slide.label ? groupShortLabel(slide.label.replace(/\s*\(cont\.\)\s*$/i, '')) : undefined}
                   onLabelContextMenu={slide.sectionId && slide.label ? (event) => sectionColors.openMenu(event, slide.label) : undefined}
                   resolveMedia={resolveMedia}
                   resolveMediaKind={resolveMediaKind}

@@ -71,6 +71,10 @@ export interface AnthemApi {
   isElectron: boolean;
   getDisplays: () => Promise<DisplayInfo[]>;
   sendOsc: (target: { host: string; port: number; address: string; args?: Array<string | number> }) => Promise<boolean>;
+  /** The saved sign-in (encrypted on disk by the OS), or null. */
+  getStoredSession?: () => Promise<{ serverUrl: string; token: string; user: unknown } | null>;
+  /** Saves (or with null, forgets) the sign-in. Returns false if the OS can't encrypt it. */
+  setStoredSession?: (value: { serverUrl: string; token: string; user: unknown } | null) => Promise<boolean>;
   openOutputs: (
     displayIds: number[],
     cleanIds?: number[],

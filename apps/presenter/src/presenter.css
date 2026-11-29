@@ -710,7 +710,7 @@ input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
 input[type="color"]::-webkit-color-swatch { border: none; border-radius: 5px; }
 
 /* Section colors (pastel, dark text) on cue labels and arrangement chips */
-.cue-lyric-label.has-color { align-self: flex-start; padding: 1px 6px; border-radius: 4px; background: var(--section-color); color: #0b1020; }
+.cue-lyric-label.has-color { align-self: flex-start; }
 .arr-chip b { color: #0b1020; }
 
 /* Lyric Flow settings (Screen controls) */
@@ -730,3 +730,12 @@ input[type="color"]::-webkit-color-swatch { border: none; border-radius: 5px; }
 .cue-quick-edit textarea { width: 100%; font: inherit; font-size: 15px; line-height: 1.4; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); padding: 8px 10px; resize: vertical; }
 .cue-quick-edit-actions { display: flex; align-items: center; gap: 8px; }
 .cue-quick-edit-actions span { flex: 1; font-size: 11px; color: var(--muted); }
+
+/* Section label tags above each slide in the cue deck (pastel by section kind, dark text) */
+.cue-slide-head { display: flex; padding: 6px 8px 5px; min-height: 22px; }
+.cue-section-tag { display: inline-block; max-width: 100%; padding: 2px 8px; border-radius: 5px; font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--panel-3, rgba(255,255,255,0.08)); color: var(--muted); }
+.cue-section-tag.has-color, .cue-lyric-label.has-color { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 3px; border-radius: 7px; background: color-mix(in srgb, var(--section-color) 24%, var(--panel)); border: 1px solid color-mix(in srgb, var(--section-color) 65%, transparent); color: var(--text); text-transform: none; letter-spacing: 0; font-weight: 700; }
+.cue-section-tag.has-color b, .cue-lyric-label.has-color b { background: var(--section-color); color: #0b1020; border-radius: 5px; padding: 2px 6px; font-size: 10px; min-width: 22px; text-align: center; }
+
+/* A new background waits invisibly (no fade yet) until its first frame is ready. */
+.output-background.loading { opacity: 0; animation: none; }

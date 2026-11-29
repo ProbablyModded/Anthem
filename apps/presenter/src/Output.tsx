@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { MediaKind, PresentationState } from '@anthem/shared';
+import type { MediaKind, PresentationState, Slide } from '@anthem/shared';
 import { lyricFlowText, mainTextElement, mergeLyricFlow, resolveTemplateVariables, slideText } from '@anthem/shared';
 import { LyricFlowView, MediaPlaybackProvider, SlideBackgroundView, SlideView, type LyricFlowBlock } from '@anthem/renderer';
 import { FontFaceStyles } from './FontFaceStyles';
@@ -336,19 +336,21 @@ export function OutputView() {
           <>
             {/* Keyed on the effective background only: an inherited (carried-over) background,
                 including a playing video, stays mounted across slide changes. */}
-            <div
-              className={`output-background ${effectiveTransition === 'cut' ? 'transition-cut' : ''}`}
-              key={backgroundKey}
-              style={{ ['--output-transition-duration' as string]: `${backgroundDuration}ms` }}
-            >
-              <SlideBackgroundView
-                slide={slide}
-                resolveMedia={resolve}
-                resolveMediaKind={kind}
-                preview={false}
-                mediaTrim={state?.mediaTrim}
-              />
-            </div>
+            <BackgroundStack
+              backgroundKey={backgroundKey}
+              slide={slide}
+              cut={effectiveTransition === 'cut'}
+              duration={backgroundDuration}
+              render={(layerSlide) => (
+                <SlideBackgroundView
+                  slide={layerSlide}
+                  resolveMedia={resolve}
+                  resolveMediaKind={kind}
+                  preview={false}
+                  mediaTrim={state?.mediaTrim}
+                />
+              )}
+            />
             {lyricFlow ? (
               state?.clear ? null : (
                 <LyricFlowView
@@ -438,6 +440,101 @@ export function OutputView() {
       {safeArea ? <SafeAreaGuide /> : null}
     </div>
     </MediaPlaybackProvider>
+  );
+}
+
+/**
+ * The background layers. A background that doesn't change stays the same element (its video
+ * keeps playing across slides and items). A new background is added on top, invisible until its
+ * picture or first video frame is ready, then fades in over the old one, which is removed after
+ * the fade, so a change never shows black in between.
+ */
+function BackgroundStack({
+  backgroundKey,
+  slide,
+  cut,
+  duration,
+  render,
+}: {
+  backgroundKey: string;
+  slide: Slide;
+  cut: boolean;
+  duration: number;
+  render: (slide: Slide) => ReactNode;
+}) {
+  const [layers, setLayers] = useState<Array<{ key: string; slide: Slide; ready: boolean }>>(() => [{ key: backgroundKey, slide, ready: true }]);
+  const refs = useRef(new Map<string, HTMLDivElement>());
+
+  // Adjust state while rendering: a new key adds a layer; the same key just updates its slide.
+  const top = layers[layers.length - 1]!;
+  if (top.key !== backgroundKey) {
+    const existing = layers.find((layer) => layer.key === backgroundKey);
+    setLayers((current) => [
+      // Going back to a background still fading out reuses that element.
+      ...current.filter((layer) => layer.key !== backgroundKey),
+      existing ? { ...existing, slide, ready: true } : { key: backgroundKey, slide, ready: cut },
+    ]);
+  } else if (top.slide !== slide) {
+    setLayers((current) => current.map((layer) => (layer.key === backgroundKey ? { ...layer, slide } : layer)));
+  }
+
+  // Wait for the new top layer's media to have a frame (or 1.5 s at most), then reveal it.
+  const pending = layers[layers.length - 1]!;
+  useEffect(() => {
+    if (pending.ready) return;
+    const element = refs.current.get(pending.key);
+    let done = false;
+    const reveal = () => {
+      if (done) return;
+      done = true;
+      setLayers((current) => current.map((layer) => (layer.key === pending.key ? { ...layer, ready: true } : layer)));
+    };
+    const video = element?.querySelector('video');
+    const image = element?.querySelector('img');
+    if (video) {
+      if (video.readyState >= 2) reveal();
+      else video.addEventListener('loadeddata', reveal, { once: true });
+    } else if (image && !image.complete) {
+      image.addEventListener('load', reveal, { once: true });
+      image.addEventListener('error', reveal, { once: true });
+    } else {
+      reveal();
+    }
+    const timer = window.setTimeout(reveal, 1500);
+    return () => {
+      done = true;
+      window.clearTimeout(timer);
+      video?.removeEventListener('loadeddata', reveal);
+    };
+  }, [pending.key, pending.ready]);
+
+  // Once the top layer is showing, drop the ones under it after the fade.
+  useEffect(() => {
+    if (layers.length < 2 || !layers[layers.length - 1]!.ready) return;
+    const keep = layers[layers.length - 1]!.key;
+    const timer = window.setTimeout(() => setLayers((current) => current.filter((layer) => layer.key === keep || current[current.length - 1]!.key !== keep)), cut ? 0 : duration + 50);
+    return () => window.clearTimeout(timer);
+  }, [layers, cut, duration]);
+
+  return (
+    <>
+      {layers.map((layer, index) => {
+        const isTop = index === layers.length - 1;
+        return (
+          <div
+            key={layer.key}
+            ref={(node) => {
+              if (node) refs.current.set(layer.key, node);
+              else refs.current.delete(layer.key);
+            }}
+            className={`output-background ${cut ? 'transition-cut' : ''} ${isTop && !layer.ready ? 'loading' : ''}`}
+            style={{ ['--output-transition-duration' as string]: `${duration}ms` }}
+          >
+            {render(layer.slide)}
+          </div>
+        );
+      })}
+    </>
   );
 }
 

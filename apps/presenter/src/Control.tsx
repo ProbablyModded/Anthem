@@ -154,7 +154,8 @@ try {
 
 export function Control() {
   const [serverUrl, setServerUrl] = useState(() => localStorage.getItem('anthem.presenter.server') ?? 'http://localhost:3000');
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem('anthem.presenter.token'));
+  // The session token lives in the OS-encrypted store (see restoreSession), not in localStorage.
+  const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(() => readStoredUser());
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -445,8 +446,8 @@ export function Control() {
         if (cancelled) return;
         setOnline(false);
         if (caught instanceof ApiError && caught.status === 401) {
-          localStorage.removeItem('anthem.presenter.token');
-          localStorage.removeItem('anthem.presenter.user');
+          // Revoked or expired: forget it and show the sign-in form.
+          forgetSession();
           setUser(null);
           setToken(null);
         } else {
@@ -580,8 +581,7 @@ export function Control() {
         setOnline(false);
         setAutoStatus('offline');
         if (caught instanceof ApiError && caught.status === 401) {
-          localStorage.removeItem('anthem.presenter.token');
-          localStorage.removeItem('anthem.presenter.user');
+          forgetSession();
           setToken(null);
           setUser(null);
         }
@@ -1468,8 +1468,10 @@ export function Control() {
     try {
       const result = await login(serverUrl, email, password, twoFactorCode || undefined);
       localStorage.setItem('anthem.presenter.server', normalizeServer(serverUrl));
-      localStorage.setItem('anthem.presenter.token', result.token);
       localStorage.setItem('anthem.presenter.user', JSON.stringify(result.user));
+      // Stay signed in across restarts: the token is saved encrypted by the OS.
+      const saved = (await api?.setStoredSession?.({ serverUrl: normalizeServer(serverUrl), token: result.token, user: result.user })) ?? false;
+      if (!saved) flash("Signed in. This computer can't store the sign-in securely, so you'll sign in again next launch.");
       initialAutoRef.current = false;
       autoSyncPausedRef.current = false;
       setToken(result.token);
@@ -1492,10 +1494,47 @@ export function Control() {
     }
   }
 
+  function forgetSession() {
+    localStorage.removeItem('anthem.presenter.token');
+    void api?.setStoredSession?.(null);
+  }
+
+  // Launch: restore the saved sign-in. A token left in localStorage by older versions is moved
+  // into the encrypted store and removed from localStorage.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const legacy = localStorage.getItem('anthem.presenter.token');
+      let stored = (await api?.getStoredSession?.()) ?? null;
+      if (!stored && legacy) {
+        stored = { serverUrl: localStorage.getItem('anthem.presenter.server') ?? serverUrl, token: legacy, user: readStoredUser() };
+        const saved = (await api?.setStoredSession?.(stored)) ?? false;
+        if (!saved && !api?.setStoredSession) {
+          // Not in Electron (no secure store): keep the old behaviour.
+          if (!cancelled) setToken(legacy);
+        }
+      }
+      if (legacy && api?.setStoredSession) localStorage.removeItem('anthem.presenter.token');
+      if (cancelled) return;
+      if (stored?.token) {
+        if (stored.serverUrl) setServerUrl(stored.serverUrl);
+        setToken(stored.token);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function doLogout() {
     void api?.closeServiceEditor();
     setMode('presentation');
-    localStorage.removeItem('anthem.presenter.token');
+    // End the session on the server too (best effort), then forget it here.
+    if (token) {
+      void serverRequest(serverUrl, '/api/auth/logout', token, { method: 'POST', body: '{}' }).catch(() => undefined);
+    }
+    forgetSession();
     localStorage.removeItem('anthem.presenter.user');
     initialAutoRef.current = false;
     autoSyncPausedRef.current = false;

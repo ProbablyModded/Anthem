@@ -1163,7 +1163,7 @@ body.column-resizing, body.column-resizing * { cursor: col-resize !important; us
 .inline-controls { display: flex; align-items: center; gap: 8px; }
 .inline-controls input[type='range'] { flex: 1; }
 @media (max-width: 900px) { .themes-layout { grid-template-columns: 1fr; } .grid-4 { grid-template-columns: 1fr 1fr; } }
-.song-section { border-left: 4px solid var(--group-color, var(--border-soft)); }
+.song-section { border-left: 4px solid var(--border-soft); }
 .song-section.dragging { opacity: .5; }
 .song-section.drop-before { box-shadow: 0 -3px 0 var(--accent); }
 .song-section.drop-after { box-shadow: 0 3px 0 var(--accent); }
@@ -1205,7 +1205,8 @@ input[type="color"]::-moz-color-swatch { border: none; border-radius: 5px; }
 
 /* Section colors: pastel chips with dark text; right-click a label or chip to recolor */
 .group-chip b, .song-section-chip { color: #0b1020 !important; }
-.anthem-thumb-label.has-color { display: inline-block; max-width: 100%; margin-top: 4px; padding: 1px 6px; border-radius: 4px; background: var(--section-color); color: #0b1020; font-weight: 700; }
+.anthem-thumb-label.has-color { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; margin: 0 0 4px; padding: 2px 7px 2px 2px; border-radius: 6px; background: color-mix(in srgb, var(--section-color) 22%, var(--panel)); border: 1px solid color-mix(in srgb, var(--section-color) 60%, transparent); color: var(--text); font-weight: 650; white-space: nowrap; overflow: hidden; }
+.anthem-thumb-label.has-color b { background: var(--section-color); color: #0b1020; border-radius: 4px; padding: 1px 5px; font-size: 8px; font-weight: 850; }
 .section-color-menu { position: fixed; z-index: 1000; width: 214px; display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 10px; background: var(--panel-2, #151a24); border: 1px solid var(--border); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45); font-size: 12px; }
 .section-color-menu small { color: var(--muted); font-size: 10px; margin-top: -4px; }
 .section-color-swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
@@ -1214,3 +1215,5 @@ input[type="color"]::-moz-color-swatch { border: none; border-radius: 5px; }
 .section-color-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .section-color-row label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .quick-edit-text { width: 100%; font-size: 15px; line-height: 1.4; font-family: inherit; }
+.login-remember { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.login-remember input { width: auto; }

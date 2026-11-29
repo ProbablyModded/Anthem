@@ -334,6 +334,66 @@ function KeyedVideo({
   );
 }
 
+/**
+ * Still frames of video backgrounds for previews (thumbnails, filmstrips, cue decks), by URL.
+ * The first preview of a video grabs one frame; every later preview (another slide, another item,
+ * a remount) shows that frame at once, so previews never flash black and don't hold a decoder.
+ */
+const previewFrames = new Map<string, string>();
+const previewFrameListeners = new Map<string, Set<() => void>>();
+
+function PreviewVideo({ url, style }: { url: string; style: CSSProperties }) {
+  const [frame, setFrame] = useState(() => previewFrames.get(url) ?? null);
+  useEffect(() => {
+    setFrame(previewFrames.get(url) ?? null);
+    const listeners = previewFrameListeners.get(url) ?? new Set();
+    const update = () => setFrame(previewFrames.get(url) ?? null);
+    listeners.add(update);
+    previewFrameListeners.set(url, listeners);
+    return () => {
+      listeners.delete(update);
+    };
+  }, [url]);
+  if (frame) return <img src={frame} alt="" style={style} draggable={false} />;
+  return (
+    <video
+      key={url}
+      src={url}
+      style={style}
+      muted
+      playsInline
+      preload="auto"
+      crossOrigin={crossOriginFor(url)}
+      onLoadedData={(event) => {
+        const video = event.currentTarget;
+        // Grab a frame a moment in (the very first frame of a loop is often dark).
+        if (video.currentTime === 0 && video.duration > 1) {
+          video.currentTime = Math.min(1, video.duration / 4);
+          return;
+        }
+        captureFrame(video, url);
+      }}
+      onSeeked={(event) => captureFrame(event.currentTarget, url)}
+    />
+  );
+}
+
+function captureFrame(video: HTMLVideoElement, url: string) {
+  if (previewFrames.has(url) || !video.videoWidth) return;
+  try {
+    const width = Math.min(640, video.videoWidth);
+    const height = Math.round((width / video.videoWidth) * video.videoHeight);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext('2d')?.drawImage(video, 0, 0, width, height);
+    previewFrames.set(url, canvas.toDataURL('image/jpeg', 0.82));
+    for (const listener of previewFrameListeners.get(url) ?? []) listener();
+  } catch {
+    // A video from another origin without CORS can't be captured; it keeps playing as a video.
+  }
+}
+
 function MediaLayer({
   mediaId,
   fit,
@@ -431,6 +491,7 @@ function MediaLayer({
         />
       );
     }
+    if (preview) return <PreviewVideo url={url} style={base} />;
     return (
       <video
         key={url}
@@ -897,6 +958,7 @@ export function SlideThumbnail({
   onClick,
   label,
   labelColor,
+  labelBadge,
   onLabelContextMenu,
 }: {
   slide: Slide;
@@ -907,6 +969,8 @@ export function SlideThumbnail({
   label?: string;
   /** Section color (song groups): the label shows as a colored chip. */
   labelColor?: string;
+  /** Short tag shown in the colored label (e.g. "V1"). */
+  labelBadge?: string;
   onLabelContextMenu?: (event: ReactMouseEvent) => void;
 }) {
   return (
@@ -916,15 +980,18 @@ export function SlideThumbnail({
       className={selected ? 'anthem-thumb is-selected' : 'anthem-thumb'}
       title={label}
     >
+      {/* A section-colored label is a tag above the slide; a plain label stays below it. */}
+      {label && labelColor ? (
+        <span className="anthem-thumb-label has-color" style={{ ['--section-color' as string]: labelColor }} onContextMenu={onLabelContextMenu}>
+          {labelBadge ? <b>{labelBadge}</b> : null}
+          {label}
+        </span>
+      ) : null}
       <div className="anthem-thumb-frame">
         <SlideView slide={slide} resolveMedia={resolveMedia} resolveMediaKind={resolveMediaKind} preview />
       </div>
-      {label ? (
-        <span
-          className={labelColor ? 'anthem-thumb-label has-color' : 'anthem-thumb-label'}
-          style={labelColor ? { ['--section-color' as string]: labelColor } : undefined}
-          onContextMenu={onLabelContextMenu}
-        >
+      {label && !labelColor ? (
+        <span className="anthem-thumb-label" onContextMenu={onLabelContextMenu}>
           {label}
         </span>
       ) : null}

@@ -9,6 +9,7 @@ import {
   createSession,
   deleteSession,
   requireAuth,
+  revokeOtherSessions,
   setSessionCookie,
   tokenFromRequest,
 } from '../auth.js';
@@ -19,7 +20,7 @@ function hashResetToken(token: string): string {
 
 export const authRoutes: FastifyPluginAsync = async (app) => {
   app.post('/api/auth/login', async (request, reply) => {
-    const body = (request.body ?? {}) as { email?: unknown; password?: unknown; code?: unknown };
+    const body = (request.body ?? {}) as { email?: unknown; password?: unknown; code?: unknown; remember?: unknown };
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     const password = typeof body.password === 'string' ? body.password : '';
     const code = typeof body.code === 'string' ? body.code.trim() : '';
@@ -46,8 +47,9 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const user = toUser(row);
-    const session = createSession(user.id);
-    setSessionCookie(reply, session.token, session.expiresAt);
+    // "Keep me signed in" is on unless the sign-in form turns it off.
+    const session = createSession(user.id, { remember: body.remember !== false });
+    setSessionCookie(reply, session.token, session.expiresAt, session.remember);
     return { token: session.token, user, expiresAt: session.expiresAt };
   });
 
@@ -131,7 +133,10 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     }
 
     db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), request.user!.id);
-    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(request.user!.id);
+    // Every other device is signed out; this one stays signed in.
+    const current = tokenFromRequest(request);
+    revokeOtherSessions(request.user!.id, current);
+    if (current) return { ok: true, token: current };
     const session = createSession(request.user!.id);
     setSessionCookie(reply, session.token, session.expiresAt);
     return { ok: true, token: session.token };

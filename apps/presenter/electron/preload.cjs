@@ -10,6 +10,9 @@ contextBridge.exposeInMainWorld('anthem', {
   isElectron: true,
   getDisplays: () => ipcRenderer.invoke('get-displays'),
   sendOsc: (target) => ipcRenderer.invoke('send-osc', target),
+  // Saved sign-in (encrypted by the OS in the main process).
+  getStoredSession: () => ipcRenderer.invoke('session-get'),
+  setStoredSession: (value) => ipcRenderer.invoke('session-set', value),
   openOutputs: (displayIds, cleanIds, profiles, soundId) => ipcRenderer.invoke('open-outputs', displayIds, cleanIds, profiles, soundId),
   openStage: (displayId) => ipcRenderer.invoke('open-stage', displayId),
   openServiceEditor: (payload) => ipcRenderer.invoke('open-service-editor', payload),

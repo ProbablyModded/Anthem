@@ -16,6 +16,8 @@ export function Login() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState('');
+  // On by default: a 90-day session that renews while you use it.
+  const [remember, setRemember] = useState(true);
   const [twoFactor, setTwoFactor] = useState(false);
   const [churchName, setChurchName] = useState('Anthem Church');
 
@@ -70,7 +72,7 @@ export function Login() {
     setBusy(true);
     setError('');
     try {
-      await login(email, password, code || undefined);
+      await login(email, password, code || undefined, remember);
       const from = (location.state as { from?: string } | null)?.from;
       navigate(from && from !== '/login' ? from : '/', { replace: true });
     } catch (caught) {
@@ -140,6 +142,10 @@ export function Login() {
               />
             </label>
           ) : null}
+          <label className="login-remember">
+            <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
+            Keep me signed in on this device
+          </label>
           {error ? <div className="form-error">{error}</div> : null}
           <button type="submit" className="button primary login-submit" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}

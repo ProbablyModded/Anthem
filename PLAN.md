@@ -157,6 +157,11 @@ Still to do:
 - [x] Consistent animated backgrounds across consecutive slides.
 - [x] Optional presentation layout overrides: crossfade/cut/slide/zoom, duration, text scale, line clamp, and alignment.
 - [x] Spotify OAuth, per-service playlist selection, and automatic pre/post-service playback.
+- [ ] Multi-user realtime editing (Google Docs style) in the service editor:
+  - Avatars of everyone working on the service at the top (presence already exists in `routes/presence.ts`).
+  - Show where each person is editing: a colored outline/cursor with their name on the item, slide and text box they have selected.
+  - Edits sync live between users with no conflicts or "reload required" banners (CRDT/OT, or fine-grained patches over the existing realtime channel).
+  - No Publish step: changes save and go live to presenters in realtime. To decide: with sign-off on, changes wait for approval before reaching presenters; offline presenter caches keep the last version they received and catch up on reconnect.
 
 ## Milestone 5 — Operations
 
