@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { MediaKind, PresenterSlide } from '@anthem/shared';
 import { BUILT_IN_BACKGROUNDS, DEFAULT_LYRIC_FLOW, groupColor, groupShortLabel, mainTextElement, mergeLyricFlow, slideText, type LyricFlowSettings, type Slide } from '@anthem/shared';
-import { SlideView, useContextMenu, type ContextMenuEntry } from '@anthem/renderer';
+import { SlideView, backgroundMenuEntries, useContextMenu, type BackgroundChoice, type ContextMenuEntry } from '@anthem/renderer';
 import { LogoScreen } from './Output';
 
 const ZOOM_MIN = 140;
@@ -82,6 +82,8 @@ export function FlowWorkspace({
   onQuickEdit,
   onBackgroundCue,
   onLightingCue,
+  onItemBackground,
+  describeBackground,
   showPreview,
   onTogglePreview,
   liveTools,
@@ -117,6 +119,10 @@ export function FlowWorkspace({
   onBackgroundCue?: (index: number, mediaId: string | null) => void;
   /** Right-click → send this slide's lighting cue now (only when lighting cues are on). */
   onLightingCue?: (index: number) => void;
+  /** Right-click an item → Set background for all slides (a background id). */
+  onItemBackground?: (itemId: string, mediaId: string) => void;
+  /** Backgrounds this show can display (built-in, or library media in the downloaded show). */
+  describeBackground?: (mediaId: string) => BackgroundChoice | null;
   showPreview: boolean;
   onTogglePreview: () => void;
   /** Live tools (quick screen, lower third, Next Verse, video…) always in reach. */
@@ -145,13 +151,24 @@ export function FlowWorkspace({
   const openMenu = useContextMenu();
   const [quickEdit, setQuickEdit] = useState<{ index: number; text: string; label: string } | null>(null);
 
+  /** Right-click on a service item: give all its slides one background (recent, built-in). */
+  function itemMenu(group: FlowItem): ContextMenuEntry[] {
+    const first = group.slides[0]?.index ?? 0;
+    return [
+      { label: live ? 'Go to this item (on air)' : 'Select this item', onSelect: () => onSelect(first) },
+      {
+        label: 'Set background for all slides',
+        disabled: !onItemBackground || !describeBackground || group.slides.length === 0 || group.type === 'note',
+        submenu:
+          onItemBackground && describeBackground
+            ? backgroundMenuEntries({ describe: describeBackground, builtInThumb: (id) => describeBackground(id)?.thumb, onPick: (choice) => onItemBackground(group.itemId, choice.id) })
+            : [],
+      },
+    ];
+  }
+
   function cueMenu(slideIndex: number, slide: Slide): ContextMenuEntry[] {
     const text = mainTextElement(slide)?.text;
-    const builtIn = (kind: 'image' | 'video'): ContextMenuEntry[] =>
-      BUILT_IN_BACKGROUNDS.filter((background) => background.kind === kind).map((background) => ({
-        label: background.name,
-        onSelect: () => onBackgroundCue?.(slideIndex, background.id),
-      }));
     return [
       { label: live ? 'Go to this slide (on air)' : 'Select this slide', onSelect: () => onSelect(slideIndex) },
       {
@@ -163,8 +180,7 @@ export function FlowWorkspace({
         label: 'Add cue',
         submenu: [
           { heading: 'Background' },
-          { label: 'Built-in motion', disabled: !onBackgroundCue, submenu: builtIn('video') },
-          { label: 'Built-in images', disabled: !onBackgroundCue, submenu: builtIn('image') },
+          ...(onBackgroundCue && describeBackground ? backgroundMenuEntries({ describe: describeBackground, builtInThumb: (id) => describeBackground(id)?.thumb, onPick: (choice) => onBackgroundCue(slideIndex, choice.id) }) : []),
           { label: 'Carry over the previous background', disabled: !onBackgroundCue, onSelect: () => onBackgroundCue?.(slideIndex, null) },
           'separator',
           { heading: 'Lighting (OSC)' },
@@ -294,6 +310,7 @@ export function FlowWorkspace({
                 key={group.itemId}
                 className={`cue-service-item ${selected ? 'selected' : ''}`}
                 onClick={() => selectGroup(group)}
+                onContextMenu={(event) => openMenu(event, () => itemMenu(group))}
                 aria-pressed={selected}
               >
                 <span className="cue-index">{String(groupIndex + 1).padStart(2, '0')}</span>

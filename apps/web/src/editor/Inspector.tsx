@@ -410,6 +410,15 @@ function SlideSettings({
               >
                 Free
               </button>
+              <button
+                type="button"
+                className={slide.labelPosition === 'hidden' ? 'active' : ''}
+                onClick={() => onSlideChange({ labelPosition: 'hidden' })}
+                disabled={readOnly}
+                title="Don't show the label on this slide (its text is kept)"
+              >
+                No label
+              </button>
               {LABEL_CORNERS.map((corner) => (
                 <button
                   type="button"

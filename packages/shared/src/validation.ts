@@ -180,7 +180,7 @@ export function sanitizeSlide(input: unknown, index = 0): Slide {
     slide.transitionDuration = Math.round(Math.min(5000, Math.max(0, raw.transitionDuration)));
   }
   if (typeof raw.sectionId === 'string' && raw.sectionId) slide.sectionId = raw.sectionId.slice(0, 64);
-  if (raw.labelPosition === 'top-left' || raw.labelPosition === 'top-right' || raw.labelPosition === 'bottom-left' || raw.labelPosition === 'bottom-right') {
+  if (raw.labelPosition === 'top-left' || raw.labelPosition === 'top-right' || raw.labelPosition === 'bottom-left' || raw.labelPosition === 'bottom-right' || raw.labelPosition === 'hidden') {
     slide.labelPosition = raw.labelPosition;
   }
   if (raw.lyricFlow && typeof raw.lyricFlow === 'object') slide.lyricFlow = sanitizeLyricFlow(raw.lyricFlow);

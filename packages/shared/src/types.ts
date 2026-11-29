@@ -329,8 +329,11 @@ export interface Slide {
   sectionId?: string;
   /** Chord chart carried through to the stage display. */
   chords?: string;
-  /** Pins the section label (VERSE 1, the scripture reference…) to a corner of the slide. */
-  labelPosition?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+  /**
+   * Pins the section label (VERSE 1, the scripture reference…) to a corner of the slide, or
+   * 'hidden' to not show it (its text is kept, so it can be turned back on).
+   */
+  labelPosition?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'hidden';
   /** Set by a theme that presents lyrics with Lyric Flow (its settings for this slide). */
   lyricFlow?: import('./lyricFlow.js').LyricFlowSettings;
 }

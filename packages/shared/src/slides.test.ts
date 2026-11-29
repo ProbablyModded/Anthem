@@ -301,3 +301,14 @@ describe('Lyric Flow text', () => {
     assert.equal(lyricFlowText(pinned), 'For Jesus is my Savior\nHe paid my debt on Calvary’s mountain');
   });
 });
+
+describe('No label', () => {
+  it('hides the section label without deleting it', async () => {
+    const { positionSectionLabel, isSectionLabelElement } = await import('./sectionLabels.js');
+    const [slide] = createSlidesFromSong(song);
+    const hidden = { ...slide!, labelPosition: 'hidden' as const };
+    assert.ok(!positionSectionLabel(hidden).some((element) => isSectionLabelElement(hidden, element)));
+    assert.ok(hidden.elements.some((element) => isSectionLabelElement(hidden, element)));
+    assert.equal(sanitizeSlides([hidden])[0]!.labelPosition, 'hidden');
+  });
+});

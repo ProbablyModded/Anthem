@@ -19,6 +19,13 @@ export function isLabelCorner(value: unknown): value is LabelCorner {
   return value === 'top-left' || value === 'top-right' || value === 'bottom-left' || value === 'bottom-right';
 }
 
+/** Where a slide's label goes: a corner, or 'hidden' (not shown; the label text is kept). */
+export type LabelPlacement = LabelCorner | 'hidden';
+
+export function isLabelPlacement(value: unknown): value is LabelPlacement {
+  return value === 'hidden' || isLabelCorner(value);
+}
+
 /** The section label text element: its text is the slide's label (without "(cont.)"). */
 export function isSectionLabelElement(slide: Pick<Slide, 'label'>, element: SlideElement): element is TextElement {
   if (element.type !== 'text') return false;
@@ -44,10 +51,11 @@ export function labelCornerPlacement(corner: LabelCorner, size: { width: number;
   };
 }
 
-/** The slide's elements with the section label moved to the slide's chosen corner (if any). */
+/** The slide's elements with the section label moved to the slide's chosen corner (if any), or left out when hidden. */
 export function positionSectionLabel(slide: Slide): SlideElement[] {
   const corner = slide.labelPosition;
   if (!corner) return slide.elements;
+  if (corner === 'hidden') return slide.elements.filter((element) => !isSectionLabelElement(slide, element));
   return slide.elements.map((element) =>
     isSectionLabelElement(slide, element) ? { ...element, ...labelCornerPlacement(corner, element) } : element,
   );

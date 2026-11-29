@@ -1,6 +1,6 @@
 import { THEMES, getThemes, setCustomThemeRegistry } from './defaults.js';
 import type { ServiceItemType, Slide, SlideBackground, TextElement, TextShadow } from './types.js';
-import { isLabelCorner, isSectionLabelElement, type LabelCorner } from './sectionLabels.js';
+import { isLabelPlacement, isSectionLabelElement, type LabelPlacement } from './sectionLabels.js';
 import { sanitizeLyricFlow, type LyricFlowSettings } from './lyricFlow.js';
 
 /** Item types a content template can be made for (notes have no slides). */
@@ -61,7 +61,7 @@ export interface SlideStyle {
   /** Show the small section label above lyrics/scripture. */
   showLabel: boolean;
   /** Corner the section label sits in (unset: where each slide already has it). */
-  labelPosition?: LabelCorner;
+  labelPosition?: LabelPlacement;
   /** Present this theme's lyrics with Lyric Flow (current + upcoming lyrics), with these settings. */
   lyricFlow?: LyricFlowSettings & { enabled: boolean };
   /** A built-in theme that has been edited (Settings keeps the changes; it can be restored). */
@@ -221,7 +221,7 @@ export function sanitizeSlideStyle(value: unknown, id: string): SlideStyle {
         : undefined,
     accent: color(raw.accent, '#7dd3fc'),
     showLabel: raw.showLabel !== false,
-    labelPosition: isLabelCorner(raw.labelPosition) ? raw.labelPosition : undefined,
+    labelPosition: isLabelPlacement(raw.labelPosition) ? raw.labelPosition : undefined,
     lyricFlow:
       raw.lyricFlow && typeof raw.lyricFlow === 'object'
         ? { ...sanitizeLyricFlow(raw.lyricFlow), enabled: (raw.lyricFlow as { enabled?: unknown }).enabled === true }

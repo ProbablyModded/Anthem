@@ -93,7 +93,7 @@ import {
   slideText,
 } from '@anthem/shared';
 import { api, ApiError, formatDate, formatDateTime, mediaFileUrl, mediaThumbUrl, withBuiltInBackgrounds } from '../api';
-import { useContextMenu, type ContextMenuEntry } from '@anthem/renderer';
+import { backgroundMenuEntries, rememberBackground, useContextMenu, type BackgroundChoice, type ContextMenuEntry } from '@anthem/renderer';
 import { useAuth } from '../auth';
 import { Field, Modal, Spinner, useToast } from '../components/ui';
 import { SlideCanvas } from '../editor/SlideCanvas';
@@ -190,7 +190,7 @@ function templateTypeLabel(type: string): string {
  * the label keeps where it is drawn now and the slide's corner setting is cleared.
  */
 function unpinMovedLabel(slide: Slide, patches: Map<string, Partial<SlideElement>>): Slide {
-  if (!slide.labelPosition) return slide;
+  if (!slide.labelPosition || slide.labelPosition === 'hidden') return slide;
   const geometry = ['x', 'y', 'width', 'height', 'align'];
   const movesLabel = slide.elements.some(
     (element) => isSectionLabelElement(slide, element) && Object.keys(patches.get(element.id) ?? {}).some((key) => geometry.includes(key)),
@@ -1091,6 +1091,7 @@ export function ServiceEditor() {
   function setItemBackground(background: Slide['background'] | null) {
     const item = currentItemRef.current;
     if (!item) return;
+    if (background?.type === 'media') rememberBackground(background.mediaId);
     pushHistory();
     setItems((current) =>
       current.map((entry) => {
@@ -1107,6 +1108,7 @@ export function ServiceEditor() {
   }
 
   function updateSlide(patch: Partial<Slide>) {
+    if (patch.background?.type === 'media') rememberBackground(patch.background.mediaId);
     // Choosing a background for one slide makes it the slide's own (no carry-over).
     if (patch.background && patch.inheritBackground === undefined) patch = { ...patch, inheritBackground: false };
     const item = currentItemRef.current;
@@ -1553,7 +1555,14 @@ export function ServiceEditor() {
   function editSlideById(slideId: string, change: (slide: Slide) => Slide) {
     const item = currentItemRef.current;
     if (!item || !canEdit || !item.slides.some((slide) => slide.id === slideId)) return;
-    applySlides(item.slides.map((slide) => (slide.id === slideId ? change(slide) : slide)));
+    applySlides(
+      item.slides.map((slide) => {
+        if (slide.id !== slideId) return slide;
+        const next = change(slide);
+        if (next.background?.type === 'media' && next.background !== slide.background) rememberBackground(next.background.mediaId);
+        return next;
+      }),
+    );
   }
 
   function editElementById(slideId: string, elementId: string, change: (elements: SlideElement[], index: number) => SlideElement[]) {
@@ -1589,31 +1598,58 @@ export function ServiceEditor() {
   }
 
   /** "Add cue" for a slide: background changes (built-in library, media library, carry over). */
+  /** A built-in or library background this editor can show, for the right-click menus. */
+  function describeBackground(mediaId: string): BackgroundChoice | null {
+    const media = mediaById.get(mediaId);
+    if (!media || (media.kind !== 'image' && media.kind !== 'video') || media.status === 'error') return null;
+    return { id: media.id, name: media.originalName, kind: media.kind, thumb: mediaThumbUrl(media.id) };
+  }
+
+  function mediaBackground(mediaId: string, kind: 'image' | 'video'): Slide['background'] {
+    return { type: 'media', mediaId, fit: 'cover', overlayColor: '#000000', overlayOpacity: kind === 'video' ? 0.15 : 0 };
+  }
+
+  /** Recent backgrounds, then Built-in motion / images, then the media library. */
+  function backgroundChoices(onPick: (choice: BackgroundChoice) => void, onLibrary: () => void): ContextMenuEntry[] {
+    return backgroundMenuEntries({
+      describe: describeBackground,
+      builtInThumb: (mediaId) => mediaThumbUrl(mediaId),
+      onPick,
+      extra: [{ label: 'From the media library…', onSelect: onLibrary }],
+    });
+  }
+
+  /**
+   * Gives every slide of an item one background, as one undo step: the first slide sets it and
+   * the rest carry it over (so a motion background plays straight through the item).
+   */
+  function setItemSlidesBackground(item: ServiceItem, background: Slide['background']) {
+    const source = item.id === currentItemRef.current?.id ? currentItemRef.current : item;
+    const slides = source.slides.map((slide, index) =>
+      index === 0 ? { ...slide, background, inheritBackground: false } : { ...slide, background, inheritBackground: true },
+    );
+    if (source.id === currentItemRef.current?.id) {
+      applySlides(slides);
+      return;
+    }
+    pastRef.current.push({ bulk: { [source.id]: source.slides } });
+    futureRef.current = [];
+    setHistoryVersion((value) => value + 1);
+    void writeItemSlides({ [source.id]: slides });
+  }
+
   function cueMenu(slideId: string): ContextMenuEntry[] {
-    const setBackground = (mediaId: string, kind: 'image' | 'video') =>
-      editSlideById(slideId, (slide) => ({
-        ...slide,
-        inheritBackground: false,
-        background: { type: 'media', mediaId, fit: 'cover', overlayColor: '#000000', overlayOpacity: kind === 'video' ? 0.15 : 0 },
-      }));
-    const builtIn = (kind: 'image' | 'video') =>
-      BUILT_IN_BACKGROUNDS.filter((background) => background.kind === kind).map((background) => ({
-        label: background.name,
-        icon: <img src={mediaThumbUrl(background.id)} alt="" style={{ width: 16, height: 9, objectFit: 'cover', borderRadius: 2 }} />,
-        onSelect: () => setBackground(background.id, background.kind),
-      }));
     const slide = slideById(slideId);
     return [
       { heading: 'Background cue' },
-      { label: 'Built-in motion', submenu: builtIn('video') },
-      { label: 'Built-in images', submenu: builtIn('image') },
-      {
-        label: 'From the media library…',
-        onSelect: () => {
+      ...backgroundChoices(
+        (choice) =>
+          editSlideById(slideId, (entry) => ({ ...entry, inheritBackground: false, background: mediaBackground(choice.id, choice.kind) })),
+        () => {
           setSelectedSlideId(slideId);
           setPicker('background');
         },
-      },
+      ),
       {
         label: 'Carry over the previous background',
         checked: Boolean(slide && slideInheritsBackground(slide)),
@@ -1844,6 +1880,17 @@ export function ServiceEditor() {
             notify(caught instanceof Error ? caught.message : 'Could not duplicate the item.', 'error');
           }
         },
+      },
+      {
+        label: 'Set background for all slides',
+        disabled: !canEdit || item.type === 'note' || item.slides.length === 0,
+        submenu: backgroundChoices(
+          (choice) => setItemSlidesBackground(item, mediaBackground(choice.id, choice.kind)),
+          () => {
+            if (item.id !== currentItemRef.current?.id) chooseItem(item);
+            setPicker('item-background');
+          },
+        ),
       },
       {
         label: 'Move to section',

@@ -65,11 +65,11 @@ import {
   setThemeOverrides,
   setSectionColors,
   mainTextElement,
-  slideText,
   BUILT_IN_BACKGROUNDS,
+  slideText,
 } from '@anthem/shared';
 import type { ThemeOverrides } from '@anthem/shared';
-import { SlideView } from '@anthem/renderer';
+import { SlideView, rememberBackground, type BackgroundChoice } from '@anthem/renderer';
 import QRCode from 'qrcode';
 import { formatDate } from './format';
 import { FlowWorkspace } from './FlowWorkspace';
@@ -1437,7 +1437,60 @@ export function Control() {
     );
   }
 
+  /** Built-in backgrounds, and library media in this downloaded show, for the right-click menus. */
+  function describeBackground(mediaId: string): BackgroundChoice | null {
+    const url = loaded?.assetUrls[mediaId];
+    const kind = mediaKinds[mediaId];
+    if (!url || (kind !== 'image' && kind !== 'video')) return null;
+    const builtIn = BUILT_IN_BACKGROUNDS.find((background) => background.id === mediaId);
+    const media = loaded?.snapshot.media.find((entry) => entry.id === mediaId);
+    return {
+      id: mediaId,
+      name: builtIn?.name ?? media?.originalName ?? 'Background',
+      kind,
+      // Built-ins ship a poster next to the file; library images are their own preview.
+      thumb: builtIn ? url.replace(/\.(webm|png)$/i, '.jpg') : kind === 'image' ? url : undefined,
+    };
+  }
+
+  /**
+   * Right-click an item → one background for all its slides: the first slide sets it, the rest
+   * carry it over. Live in this show at once, and saved to the service like a background cue.
+   */
+  function backgroundForLiveItem(itemId: string, mediaId: string) {
+    const kind = mediaKinds[mediaId];
+    const background = { type: 'media' as const, mediaId, fit: 'cover' as const, overlayColor: '#000000', overlayOpacity: kind === 'video' ? 0.15 : 0 };
+    const restyle = (itemSlides: Slide[]) =>
+      itemSlides.map((slide, index) => ({ ...slide, background, inheritBackground: index > 0 }));
+    rememberBackground(mediaId);
+    setLoaded((current) =>
+      current
+        ? { ...current, snapshot: { ...current.snapshot, items: current.snapshot.items.map((item) => (item.id === itemId ? { ...item, slides: restyle(item.slides) } : item)) } }
+        : current,
+    );
+    if (!online || !token || !loaded) {
+      flash("Background set on screen now. You're offline: set it in the editor later too.");
+      return;
+    }
+    const serviceId = loaded.snapshot.service.id;
+    void (async () => {
+      try {
+        const data = await serverRequest<{ items: Array<{ id: string; slides: Slide[]; updatedAt: string }> }>(serverUrl, `/api/services/${serviceId}`, token);
+        const item = data.items.find((entry) => entry.id === itemId);
+        if (!item) throw new Error('missing');
+        await serverRequest(serverUrl, `/api/services/${serviceId}/items/${itemId}`, token, {
+          method: 'PATCH',
+          body: JSON.stringify({ slides: restyle(item.slides), baseUpdatedAt: item.updatedAt }),
+        });
+        flash('Background set for every slide: on screen now and saved to the service (publish to keep it next time).');
+      } catch {
+        flash("Background set on screen now. It couldn't be saved to the server, so set it in the editor too.");
+      }
+    })();
+  }
+
   function backgroundCueLiveSlide(slideIndex: number, mediaId: string | null) {
+    if (mediaId) rememberBackground(mediaId);
     const kind = mediaId ? mediaKinds[mediaId] : undefined;
     editLiveSlide(
       slideIndex,
@@ -2906,6 +2959,8 @@ export function Control() {
                 onQuickEdit={quickEditLiveSlide}
                 onBackgroundCue={backgroundCueLiveSlide}
                 onLightingCue={lightingEnabled ? sendLightingCue : undefined}
+                onItemBackground={backgroundForLiveItem}
+                describeBackground={describeBackground}
                 onTogglePreview={togglePreview}
                 liveTools={liveTools}
                 screenTransition={presentationLayout.screenTransition}

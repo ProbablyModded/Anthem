@@ -1000,3 +1000,4 @@ export function SlideThumbnail({
 }
 export { LyricFlowView, type LyricFlowBlock } from './LyricFlow';
 export { CONTEXT_MENU_CSS, ContextMenuProvider, useContextMenu, type ContextMenuEntry, type ContextMenuItem } from './ContextMenu';
+export { backgroundMenuEntries, recentBackgroundIds, rememberBackground, type BackgroundChoice } from './backgroundMenu';

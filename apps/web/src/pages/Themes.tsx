@@ -428,6 +428,7 @@ export function Themes() {
                       Label corner
                       <select value={draft.labelPosition ?? ''} onChange={(event) => edit({ labelPosition: (event.target.value || undefined) as Draft['labelPosition'] })}>
                         <option value="">Leave as is</option>
+                        <option value="hidden">No label</option>
                         {LABEL_CORNERS.map((corner) => <option key={corner.id} value={corner.id}>{corner.name}</option>)}
                       </select>
                     </label>

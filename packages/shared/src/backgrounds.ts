@@ -54,17 +54,17 @@ const still = (slug: string, name: string, size: number): BuiltInBackground => (
 });
 
 export const BUILT_IN_BACKGROUNDS: BuiltInBackground[] = [
-  motion('rainbow-stripes-45', 'Rainbow Stripes (Diagonal)', 75, 31_815_201),
-  motion('rainbow-stripes-vertical', 'Rainbow Stripes (Vertical)', 50.1, 29_237_988),
-  motion('colorful-silk', 'Colorful Silk', 75, 23_324_942),
-  motion('colorful-cloud', 'Colorful Clouds', 75, 20_130_314),
-  motion('colorful-loop', 'Colorful Loop', 76.1, 25_403_101),
-  still('luminous-geometric-chevron-gradient', 'Luminous Geometric Chevron Gradient', 1_912_234),
-  still('dreamy-navy-and-magenta-bokeh-gradient', 'Dreamy Navy and Magenta Bokeh Gradient', 1_561_776),
-  still('misty-mountain-dawn-in-blue-and-lavender', 'Misty Mountain Dawn in Blue and Lavender', 1_500_502),
-  still('pastel-sunrise-over-calm-seas', 'Pastel Sunrise Over Calm Seas', 1_817_906),
-  still('sunlit-woodland-path-through-mist', 'Sunlit Woodland Path Through Mist', 2_640_962),
-  still('ethereal-blue-and-amber-waves', 'Ethereal Blue and Amber Waves', 1_611_772),
+  motion('rainbow-stripes-45', 'Diagonal Stripes', 75, 31_815_201),
+  motion('rainbow-stripes-vertical', 'Vertical Stripes', 50.1, 29_237_988),
+  motion('colorful-silk', 'Silk', 75, 23_324_942),
+  motion('colorful-cloud', 'Clouds', 75, 20_130_314),
+  motion('colorful-loop', 'Color Wash', 76.1, 25_403_101),
+  still('luminous-geometric-chevron-gradient', 'Chevron', 1_912_234),
+  still('dreamy-navy-and-magenta-bokeh-gradient', 'Bokeh', 1_561_776),
+  still('misty-mountain-dawn-in-blue-and-lavender', 'Mountain Dawn', 1_500_502),
+  still('pastel-sunrise-over-calm-seas', 'Sunrise Sea', 1_817_906),
+  still('sunlit-woodland-path-through-mist', 'Woodland', 2_640_962),
+  still('ethereal-blue-and-amber-waves', 'Amber Waves', 1_611_772),
 ];
 
 export function isBuiltInBackgroundId(mediaId: string | null | undefined): boolean {
