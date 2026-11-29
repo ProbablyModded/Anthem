@@ -26,10 +26,14 @@
       "build/tray.png",
       "package.json"
     ],
+    "afterPack": "scripts/after-pack.cjs",
     "extraResources": [
       {
         "from": "stage",
-        "to": "server"
+        "to": "server",
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "win": {

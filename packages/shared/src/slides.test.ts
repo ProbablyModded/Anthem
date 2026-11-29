@@ -172,7 +172,8 @@ describe('built-in backgrounds', () => {
       assert.ok(existsSync(root + background.file), background.file);
       assert.equal(statSync(root + background.file).size, background.size, background.file);
       assert.ok(existsSync(root + background.poster), background.poster);
-      if (background.tvFile) assert.ok(existsSync(root + background.tvFile), background.tvFile);
+      // The Android TV copies are made at build time (scripts/make-tv-backgrounds.mjs), so a fresh checkout has none yet.
+      if (background.tvFile && existsSync(root + 'tv')) assert.ok(existsSync(root + background.tvFile), background.tvFile);
       assert.equal(builtInBackgroundUrl(background.id), `/backgrounds/${background.file}`);
     }
     assert.equal(builtInBackgroundUrl('not-built-in'), undefined);

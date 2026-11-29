@@ -76,8 +76,9 @@ function startServer() {
   stopping = false;
   setStatus('starting');
   log(`starting server on port ${port()} (data: ${dataDir})`);
-  child = spawn(nodeExe, ['--import', 'tsx', path.join('apps', 'server', 'src', 'index.ts')], {
-    cwd: serverRoot,
+  // Run from apps/server (as `npm start` does) so tsx picks up its tsconfig and the @anthem/shared path.
+  child = spawn(nodeExe, ['--import', 'tsx', path.join('src', 'index.ts')], {
+    cwd: path.join(serverRoot, 'apps', 'server'),
     windowsHide: true,
     env: {
       ...process.env,
