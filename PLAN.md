@@ -178,6 +178,11 @@ Still to do:
   - The installers are unsigned: code signing matters for SmartScreen warnings and for checking update integrity.
   - The server installer is large (~1.2 GB): consider delta or partial updates.
   - Never update mid-service, and back up the database before server updates that include migrations.
+- [ ] CCLI song import (scraper):
+  - Goal: pull song lyrics and metadata (title, authors, CCLI number, copyright, keys, arrangement) from CCLI SongSelect into the song library.
+  - Scraping SongSelect likely conflicts with CCLI's terms of use, so the preferred route is an official API or partnership: see [CCLI_PARTNERSHIP.md](CCLI_PARTNERSHIP.md) and [CCLI_OUTREACH_EMAIL.md](CCLI_OUTREACH_EMAIL.md).
+  - Safer interim option: import the files a licensed user downloads from SongSelect themselves (.usr, .txt and ChordPro). Anthem doesn't import these yet.
+  - Show the CCLI license number and song copyright on slides, and report song usage to CCLI.
 
 ## Milestone 5 — Operations
 
