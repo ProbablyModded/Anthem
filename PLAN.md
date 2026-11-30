@@ -188,7 +188,7 @@ Still to do:
 - [ ] CCLI song import (scraper):
   - Goal: pull song lyrics and metadata (title, authors, CCLI number, copyright, keys, arrangement) from CCLI SongSelect into the song library.
   - Scraping SongSelect likely conflicts with CCLI's terms of use, so the preferred route is an official API or partnership: see [CCLI_PARTNERSHIP.md](CCLI_PARTNERSHIP.md) and [CCLI_OUTREACH_EMAIL.md](CCLI_OUTREACH_EMAIL.md).
-  - Safer interim option: import the files a licensed user downloads from SongSelect themselves (.usr, .txt and ChordPro). Anthem doesn't import these yet.
+  - Safer interim option: import the files a licensed user downloads from SongSelect themselves. Built (2026-11-30): Settings → Import and the Songs page's SongSelect dialog import SongSelect .usr and lyrics .txt, ChordPro (.cho/.chordpro, inline [G] chords become the chord chart) and chord-over-lyrics text, several files at once. A song already in the library with the same CCLI number gets its missing chords, key, tempo, author and copyright filled in instead of a duplicate.
   - Show the CCLI license number and song copyright on slides, and report song usage to CCLI.
   - Built (2026-11-29): SongSelect in the presenter (music-note button in the top bar).
     - CCLI's own site runs in an embedded browser (isolated, sandboxed, sign-in kept in its own session), with an Anthem toolbar.
@@ -205,7 +205,7 @@ Still to do:
   - Options to weigh:
     - An official CCLI API or partnership: the preferred route. See [CCLI_PARTNERSHIP.md](CCLI_PARTNERSHIP.md).
     - A server-side headless browser session. This raises the same terms-of-use questions, plus storing and refreshing a CCLI sign-in on the server.
-    - Importing the files a licensed user downloads themselves (SongSelect .usr / .txt / ChordPro / PDF), uploaded through the web app.
+    - Importing the files a licensed user downloads themselves (SongSelect .usr / .txt / ChordPro), uploaded through the web app: built (2026-11-30), see above. PDFs are not read.
 
 ## Milestone 5 — Operations
 

@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { config } from '../config.js';
 import type { FastifyPluginAsync } from 'fastify';
 import type { Song, SongChordChart, SongSection, SongSourceFile } from '@anthem/shared';
-import { searchSongs, hasSongFile, normalizeSongArrangements, paginateLyrics, refreshSongSlides, chordChartText, safePathSegment, sanitizeChordChart, sanitizeSongSource } from '@anthem/shared';
+import { parseSongFile, searchSongs, hasSongFile, normalizeSongArrangements, paginateLyrics, refreshSongSlides, chordChartText, safePathSegment, sanitizeChordChart, sanitizeSongSource } from '@anthem/shared';
 import { db } from '../db.js';
 import { requireAuth, requireRole } from '../auth.js';
 import { toServiceItem, toSong } from '../mappers.js';
@@ -119,6 +119,85 @@ export const songRoutes: FastifyPluginAsync = async (app) => {
 
     const song = toSong(db.prepare('SELECT * FROM songs WHERE id = ?').get(id) as Record<string, unknown>);
     return reply.code(201).send({ song, warnings: parsed.warnings });
+  });
+
+  /**
+   * Imports a song file a licensed user downloaded themselves: SongSelect .usr or lyrics .txt,
+   * ChordPro, or chord-over-lyrics text (see packages/shared/src/songFiles.ts). A song already in
+   * the library with the same CCLI number is filled in (chords, key, tempo, author, copyright)
+   * instead of duplicated; nothing already there is overwritten.
+   */
+  app.post('/api/songs/import/file', { preHandler: requireRole('admin', 'editor') }, async (request, reply) => {
+    const data = await request.file();
+    if (!data) return reply.code(400).send({ error: 'Choose a song file.' });
+    const buffer = await data.toBuffer();
+    if (buffer.length > 2 * 1024 * 1024) return reply.code(413).send({ error: 'Song files are limited to 2 MB.' });
+    const text =
+      buffer[0] === 0xff && buffer[1] === 0xfe
+        ? buffer.subarray(2).toString('utf16le')
+        : buffer[0] === 0xfe && buffer[1] === 0xff
+          ? Buffer.from(buffer.subarray(2)).swap16().toString('utf16le')
+          : buffer.toString('utf8');
+    let parsed;
+    try {
+      parsed = parseSongFile(data.filename ?? 'song.txt', text);
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : 'Could not read that song file.' });
+    }
+    const now = new Date().toISOString();
+    const existingRow = parsed.ccli
+      ? (db.prepare('SELECT * FROM songs WHERE ccli = ? ORDER BY created_at LIMIT 1').get(parsed.ccli) as Record<string, unknown> | undefined)
+      : undefined;
+    if (existingRow) {
+      const existing = toSong(existingRow);
+      const label = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const incoming = new Map(parsed.sections.map((section) => [label(section.label), section]));
+      let chordsAdded = 0;
+      const sections = existing.sections.map((section) => {
+        const match = incoming.get(label(section.label));
+        if (!match?.chords || (section.chords ?? '').trim()) return section;
+        chordsAdded += 1;
+        return { ...section, chords: match.chords };
+      });
+      const filled: string[] = [];
+      const updates: Record<string, string> = {};
+      if (!existing.songKey && parsed.songKey) { updates.song_key = parsed.songKey.slice(0, 20); filled.push('key'); }
+      if (!existing.tempo && parsed.tempo) { updates.tempo = parsed.tempo.slice(0, 20); filled.push('tempo'); }
+      if (!existing.author && parsed.author) { updates.author = parsed.author.slice(0, 300); filled.push('author'); }
+      if (!existing.copyright && parsed.copyright) { updates.copyright = parsed.copyright.slice(0, 500); filled.push('copyright'); }
+      if (chordsAdded) filled.push(`chords for ${chordsAdded} section${chordsAdded === 1 ? '' : 's'}`);
+      if (filled.length) {
+        const columns = Object.keys(updates);
+        db.prepare(`UPDATE songs SET ${[...columns.map((column) => `${column} = ?`), 'sections = ?', 'updated_at = ?'].join(', ')} WHERE id = ?`).run(
+          ...columns.map((column) => updates[column]!),
+          JSON.stringify(sections),
+          now,
+          existing.id,
+        );
+      }
+      const song = toSong(db.prepare('SELECT * FROM songs WHERE id = ?').get(existing.id) as Record<string, unknown>);
+      return { song, updated: true, filled, format: parsed.format, warnings: parsed.warnings };
+    }
+    const sections = parseSections(parsed.sections);
+    const id = randomUUID();
+    db.prepare(
+      `INSERT INTO songs (id, title, author, ccli, copyright, song_key, tempo, sections, arrangement, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id,
+      parsed.title,
+      parsed.author.slice(0, 300),
+      parsed.ccli.slice(0, 50),
+      parsed.copyright.slice(0, 500),
+      parsed.songKey.slice(0, 20),
+      parsed.tempo.slice(0, 20),
+      JSON.stringify(sections),
+      JSON.stringify(sections.map((section) => section.id)),
+      now,
+      now,
+    );
+    const song = toSong(db.prepare('SELECT * FROM songs WHERE id = ?').get(id) as Record<string, unknown>);
+    return reply.code(201).send({ song, updated: false, filled: [], format: parsed.format, warnings: parsed.warnings });
   });
 
   app.get('/api/songs/:id', { preHandler: requireAuth }, async (request, reply) => {

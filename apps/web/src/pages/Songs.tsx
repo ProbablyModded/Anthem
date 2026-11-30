@@ -19,6 +19,7 @@ import { ArrangementEditor } from '../editor/ArrangementEditor';
 import { PageHeader } from '../components/Shell';
 import { EmptyState, Field, Modal, Spinner, useToast } from '../components/ui';
 import { SongSelectFiles } from '../components/SongSelectFiles';
+import { SongFileImportButton } from '../components/SongImportSettings';
 import { useAuth } from '../auth';
 import { useSectionColors } from '../sectionColors';
 
@@ -793,6 +794,22 @@ export function Songs() {
             </li>
           </ol>
           <p className="muted">Imported songs, their chord and lead sheet PDFs and CCLI details show up here in Songs.</p>
+          {songSelectHelp === 'import' && canEdit ? (
+            <div className="songselect-help-files">
+              <p>
+                <strong>Or import files you downloaded from SongSelect</strong> (.usr, lyrics .txt, or ChordPro). Chords
+                come in as the song's chord chart, in any key.
+              </p>
+              <SongFileImportButton
+                className="button small"
+                onImported={(imported) => {
+                  setSongSelectHelp(null);
+                  void load(search);
+                  if (imported.length === 1) selectSong(imported[0]!);
+                }}
+              />
+            </div>
+          ) : null}
         </div>
       </Modal>
     </div>

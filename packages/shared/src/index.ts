@@ -17,3 +17,4 @@ export * from './songSource.js';
 export * from './band.js';
 export * from './mediaLibrary.js';
 export * from './songSearch.js';
+export * from './songFiles.js';

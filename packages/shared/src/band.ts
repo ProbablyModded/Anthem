@@ -111,6 +111,12 @@ export function songCharts(song: Pick<Song, 'source'> | null | undefined): BandC
 const SECTION_LABEL =
   /^\s*\[?\s*((?:verse|chorus|pre[- ]?chorus|post[- ]?chorus|bridge|tag|intro|outro|interlude|instrumental|ending|vamp|turnaround|refrain|hook|breakdown|break|coda|misc|channel|solo|blank)(?:\s*\d+[ab]?)?(?:\s*(?:\(\s*[^)]{0,20}\)|[x×]\s*\d+))?)\s*\]?\s*:?\s*$/i;
 
+/** The section label a line names ("Verse 1", "[Chorus]", "Bridge x2", "Pre-Chorus:"), or null. */
+export function parseSectionLabel(line: string): string | null {
+  const match = SECTION_LABEL.exec(line);
+  return match && !isChordLine(line) ? match[1]!.trim().slice(0, 80) : null;
+}
+
 /** A line made only of chords (and bar marks / repeat counts). */
 export function isChordLine(line: string): boolean {
   const tokens = line.trim().split(/\s+/).filter(Boolean);
