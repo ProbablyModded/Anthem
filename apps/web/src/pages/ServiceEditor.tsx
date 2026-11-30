@@ -107,6 +107,11 @@ import {
   itemBackground,
   scriptureTextElement,
   slideText,
+  filterMedia,
+  flattenFolders,
+  folderTree,
+  mediaTags,
+  NO_FOLDER,
 } from '@anthem/shared';
 import { api, ApiError, formatDate, formatDateTime, mediaFileUrl, mediaThumbUrl, uploadMedia, withBuiltInBackgrounds } from '../api';
 import { SlideView, backgroundMenuEntries, rememberBackground, useContextMenu, type BackgroundChoice, type ContextMenuEntry } from '@anthem/renderer';
@@ -394,6 +399,8 @@ export function ServiceEditor() {
   const [leftTab, setLeftTab] = useState<'plan' | 'media'>('plan');
   const [mediaBankSearch, setMediaBankSearch] = useState('');
   const [mediaBankKind, setMediaBankKind] = useState<'all' | 'image' | 'video'>('all');
+  const [mediaBankFolder, setMediaBankFolder] = useState('');
+  const [mediaBankTag, setMediaBankTag] = useState('');
   const [slideTextMode, setSlideTextMode] = useState(false);
   const [slideTextDraft, setSlideTextDraft] = useState('');
   const [slideTextDirty, setSlideTextDirty] = useState(false);
@@ -444,13 +451,22 @@ export function ServiceEditor() {
   // Slides can use the built-in backgrounds too, so they resolve like library media.
   const mediaWithBuiltIns = useMemo(() => withBuiltInBackgrounds(media), [media]);
   const mediaById = useMemo(() => new Map(mediaWithBuiltIns.map((item) => [item.id, item])), [mediaWithBuiltIns]);
-  const mediaBankItems = useMemo(() => {
-    const query = mediaBankSearch.trim().toLowerCase();
-    return media
-      .filter((item) => (mediaBankKind === 'all' ? item.kind === 'image' || item.kind === 'video' : item.kind === mediaBankKind))
-      .filter((item) => !query || item.originalName.toLowerCase().includes(query) || item.folder.toLowerCase().includes(query))
-      .sort((a, b) => a.originalName.localeCompare(b.originalName));
-  }, [media, mediaBankKind, mediaBankSearch]);
+  // Backgrounds only (images and video), organized like the media library: folders (with their
+  // subfolders), tags, and a search over name, tags and folder.
+  const mediaBankPool = useMemo(() => media.filter((item) => item.kind === 'image' || item.kind === 'video'), [media]);
+  const mediaBankFolders = useMemo(() => flattenFolders(folderTree(mediaBankPool)), [mediaBankPool]);
+  const mediaBankTags = useMemo(() => mediaTags(mediaBankPool), [mediaBankPool]);
+  const mediaBankItems = useMemo(
+    () =>
+      filterMedia(mediaBankPool, {
+        search: mediaBankSearch,
+        type: mediaBankKind,
+        folder: mediaBankFolder,
+        tags: mediaBankTag ? [mediaBankTag] : [],
+        sort: 'name-asc',
+      }),
+    [mediaBankPool, mediaBankKind, mediaBankSearch, mediaBankFolder, mediaBankTag],
+  );
   const resolveMedia = (mediaId: string) => {
     const item = mediaById.get(mediaId);
     if (!item || item.status === 'error') return undefined;
@@ -3639,9 +3655,32 @@ export function ServiceEditor() {
                 <input
                   value={mediaBankSearch}
                   onChange={(event) => setMediaBankSearch(event.target.value)}
-                  placeholder="Search media"
+                  placeholder="Search name, tag or folder"
                 />
               </div>
+              {mediaBankFolders.length > 0 || mediaBankTags.length > 0 ? (
+                <div className="media-bank-filter">
+                  {mediaBankFolders.length > 0 ? (
+                    <select value={mediaBankFolder} onChange={(event) => setMediaBankFolder(event.target.value)} aria-label="Folder">
+                      <option value="">All folders</option>
+                      {mediaBankFolders.map((folder) => (
+                        <option value={folder.path} key={folder.path}>
+                          {'\u00a0\u00a0'.repeat(folder.path.split('/').length - 1)}{folder.name} ({folder.count})
+                        </option>
+                      ))}
+                      <option value={NO_FOLDER}>No folder</option>
+                    </select>
+                  ) : null}
+                  {mediaBankTags.length > 0 ? (
+                    <select value={mediaBankTag} onChange={(event) => setMediaBankTag(event.target.value)} aria-label="Tag">
+                      <option value="">All tags</option>
+                      {mediaBankTags.map((tag) => (
+                        <option value={tag.name} key={tag.name}>#{tag.name} ({tag.count})</option>
+                      ))}
+                    </select>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="media-bank-filter">
                 <select value={mediaBankKind} onChange={(event) => setMediaBankKind(event.target.value as typeof mediaBankKind)}>
                   <option value="all">Images & video</option>

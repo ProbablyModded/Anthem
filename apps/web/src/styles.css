@@ -377,6 +377,14 @@ select { appearance: auto; }
 .media-chip.tag::before { content: '#'; opacity: .55; }
 .media-chip.removable:hover { color: var(--danger, #f87171); border-color: rgba(248, 113, 113, 0.45); }
 .media-chip-hint { font-size: 10px; }
+.media-breadcrumbs { display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.media-breadcrumb { display: inline-flex; align-items: center; gap: 2px; }
+.media-chip.folder { color: var(--text); }
+.media-chip.drop-target { outline: 2px dashed var(--accent); outline-offset: 1px; color: var(--accent); }
+.media-folder-actions, .media-folder-rename { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
+.media-folder-rename input { width: 160px; padding: 3px 8px; font-size: 12px; }
+.media-card[draggable="true"] { cursor: grab; }
+.media-bank-folders { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; margin: 2px 0 6px; }
 .picker-tags { margin: 8px 0 2px; }
 .media-result-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; min-height: 30px; }
 .media-select-hint { margin-left: auto; font-size: 10px; }

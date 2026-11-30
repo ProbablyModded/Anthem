@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type * as React from 'react';
 import {
   Check,
+  ChevronRight,
   Film,
   Folder,
+  FolderPen,
   FolderInput,
   Music,
   Search,
@@ -14,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Media } from '@anthem/shared';
+import { findFolder, folderName, folderSegments, folderTree, joinFolder, parentFolder } from '@anthem/shared';
 import { api, formatBytes, formatDuration, mediaFileUrl, mediaThumbUrl, uploadMedia } from '../api';
 import { PageHeader, StatusBadge } from '../components/Shell';
 import { EmptyState, Field, Modal, Spinner, useToast } from '../components/ui';
@@ -21,6 +24,7 @@ import { ImageEditor } from '../editor/ImageEditor';
 import { useAuth } from '../auth';
 import {
   MEDIA_SORTS,
+  MEDIA_TYPE_FILTERS,
   MEDIA_TYPE_LABELS,
   NO_FOLDER,
   filterMedia,
@@ -34,7 +38,8 @@ import {
   type MediaTypeFilter,
 } from '../mediaFilters';
 
-const TYPE_FILTERS: MediaTypeFilter[] = ['all', 'image', 'video', 'audio', 'other'];
+const TYPE_FILTERS: MediaTypeFilter[] = MEDIA_TYPE_FILTERS;
+const MEDIA_DRAG = 'application/x-anthem-media';
 const SORT_VALUES = MEDIA_SORTS.map(([value]) => value);
 
 export function MediaLibrary() {
@@ -67,6 +72,9 @@ export function MediaLibrary() {
   const [bulkFolder, setBulkFolder] = useState('');
   const [bulkAddTags, setBulkAddTags] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [dropFolder, setDropFolder] = useState<string | null>(null);
+  const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
+  const [folderNameDraft, setFolderNameDraft] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const canEdit = user?.role !== 'viewer';
   const selecting = selected.length > 0;
@@ -108,6 +116,10 @@ export function MediaLibrary() {
   }, [media]);
 
   const folders = useMemo(() => mediaFolders(media), [media]);
+  const tree = useMemo(() => folderTree(media), [media]);
+  // The folder being browsed: its subfolders show as chips, its items (and its subfolders' items) below.
+  const openFolder = folderFilter && folderFilter !== NO_FOLDER ? folderFilter : '';
+  const subfolders = useMemo(() => (openFolder ? findFolder(tree, openFolder)?.children ?? [] : tree), [tree, openFolder]);
   const tags = useMemo(() => mediaTags(media), [media]);
   const typeCounts = useMemo(() => mediaTypeCounts(media), [media]);
   const unfiledCount = useMemo(() => media.filter((item) => !item.folder).length, [media]);
@@ -281,6 +293,72 @@ export function MediaLibrary() {
 
   const countLabel = (count: number) => `${count} item${count === 1 ? '' : 's'}`;
 
+  /** Moves items into a folder ('' takes them out of every folder). */
+  const moveItems = async (ids: string[], folder: string) => {
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const data = await api<{ media: Media[] }>('/api/media/bulk', { method: 'PATCH', body: { ids, folder } });
+      const byId = new Map(data.media.map((item) => [item.id, item]));
+      setMedia((current) => current.map((item) => byId.get(item.id) ?? item));
+      notify(folder ? `Moved ${countLabel(ids.length)} to ${folder}.` : `Took ${countLabel(ids.length)} out of their folders.`, 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not move the media.', 'error');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  /** Drop target props for a folder chip: media cards dragged onto it move there. */
+  const folderDrop = (folder: string) =>
+    canEdit
+      ? {
+          onDragOver: (event: React.DragEvent) => {
+            if (!event.dataTransfer.types.includes(MEDIA_DRAG)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+            setDropFolder(folder);
+          },
+          onDragLeave: () => setDropFolder((current) => (current === folder ? null : current)),
+          onDrop: (event: React.DragEvent) => {
+            const ids = event.dataTransfer.getData(MEDIA_DRAG).split(',').filter(Boolean);
+            if (ids.length === 0) return;
+            event.preventDefault();
+            setDropFolder(null);
+            void moveItems(ids, folder);
+          },
+        }
+      : {};
+
+  const renameFolder = async (from: string, name: string) => {
+    const to = joinFolder(parentFolder(from), name.replace(/\//g, ' '));
+    if (!to || to === from) {
+      setRenamingFolder(null);
+      return;
+    }
+    try {
+      const data = await api<{ moved: number; folder: string }>('/api/media/folders/rename', { method: 'POST', body: { from, to } });
+      await load();
+      if (folderFilter === from || folderFilter.startsWith(`${from}/`)) setFolderFilter(`${data.folder}${folderFilter.slice(from.length)}`);
+      notify(`Renamed ${folderName(from)} to ${folderName(data.folder)} (${countLabel(data.moved)}).`, 'success');
+      setRenamingFolder(null);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not rename the folder.', 'error');
+    }
+  };
+
+  const ungroupFolder = async (folder: string) => {
+    if (!window.confirm(`Remove the folder “${folderName(folder)}”? Its items (and subfolders) move up to ${parentFolder(folder) || 'no folder'}. Nothing is deleted.`)) return;
+    try {
+      const data = await api<{ moved: number }>('/api/media/folders/rename', { method: 'POST', body: { from: folder, to: '' } });
+      await load();
+      setFolderFilter(parentFolder(folder));
+      notify(`Removed the folder ${folderName(folder)}; ${countLabel(data.moved)} moved up.`, 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not remove the folder.', 'error');
+    }
+  };
+
   const moveSelected = async (folder: string) => {
     const ok = await runBulk(
       { folder },
@@ -431,8 +509,8 @@ export function MediaLibrary() {
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search by name"
-            aria-label="Search media by name"
+            placeholder="Search name, tag or folder"
+            aria-label="Search media by name, tag or folder"
           />
           {search ? (
             <button type="button" className="search-clear" onClick={() => setSearch('')} aria-label="Clear search">
@@ -461,20 +539,48 @@ export function MediaLibrary() {
       <div className="media-chip-rows">
         <div className="media-chip-row" aria-label="Folders">
           <span className="media-chip-label"><Folder size={13} /> Folders</span>
-          <button type="button" className={`media-chip ${folderFilter === '' ? 'active' : ''}`} onClick={() => setFolderFilter('')}>
-            All <span className="media-count">{media.length}</span>
-          </button>
-          {folders.map((folder) => (
+          <nav className="media-breadcrumbs" aria-label="Folder path">
             <button
               type="button"
-              key={folder.name}
-              className={`media-chip ${folderFilter === folder.name ? 'active' : ''}`}
-              onClick={() => setFolderFilter(folderFilter === folder.name ? '' : folder.name)}
+              className={`media-chip ${folderFilter === '' ? 'active' : ''} ${dropFolder === '' ? 'drop-target' : ''}`}
+              onClick={() => setFolderFilter('')}
+              title={canEdit ? 'All media. Drop items here to take them out of their folder.' : 'All media'}
+              {...folderDrop('')}
             >
-              {folder.name} <span className="media-count">{folder.count}</span>
+              All <span className="media-count">{media.length}</span>
+            </button>
+            {folderSegments(openFolder).map((segment, index, list) => {
+              const path = list.slice(0, index + 1).join('/');
+              const last = index === list.length - 1;
+              return (
+                <span className="media-breadcrumb" key={path}>
+                  <ChevronRight size={13} className="muted" />
+                  <button
+                    type="button"
+                    className={`media-chip ${last ? 'active' : ''} ${dropFolder === path ? 'drop-target' : ''}`}
+                    onClick={() => setFolderFilter(path)}
+                    {...folderDrop(path)}
+                  >
+                    {segment} <span className="media-count">{findFolder(tree, path)?.count ?? 0}</span>
+                  </button>
+                </span>
+              );
+            })}
+          </nav>
+          {subfolders.map((folder) => (
+            <button
+              type="button"
+              key={folder.path}
+              className={`media-chip folder ${dropFolder === folder.path ? 'drop-target' : ''}`}
+              onClick={() => setFolderFilter(folder.path)}
+              title={folder.children.length ? `${folder.path} (${folder.children.length} subfolder${folder.children.length === 1 ? '' : 's'})` : folder.path}
+              {...folderDrop(folder.path)}
+            >
+              <Folder size={12} /> {folder.name} <span className="media-count">{folder.count}</span>
+              {folder.children.length ? <ChevronRight size={11} /> : null}
             </button>
           ))}
-          {folders.length > 0 && unfiledCount > 0 ? (
+          {!openFolder && folders.length > 0 && unfiledCount > 0 ? (
             <button
               type="button"
               className={`media-chip ${folderFilter === NO_FOLDER ? 'active' : ''}`}
@@ -483,7 +589,42 @@ export function MediaLibrary() {
               No folder <span className="media-count">{unfiledCount}</span>
             </button>
           ) : null}
-          {folders.length === 0 ? <span className="muted media-chip-hint">Select items and use Move to folder to group them.</span> : null}
+          {openFolder && canEdit ? (
+            renamingFolder === openFolder ? (
+              <form
+                className="media-folder-rename"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void renameFolder(openFolder, folderNameDraft);
+                }}
+              >
+                <input value={folderNameDraft} onChange={(event) => setFolderNameDraft(event.target.value)} aria-label="Folder name" autoFocus />
+                <button type="submit" className="button small primary" disabled={!folderNameDraft.trim()}>Rename</button>
+                <button type="button" className="button small ghost" onClick={() => setRenamingFolder(null)}>Cancel</button>
+              </form>
+            ) : (
+              <span className="media-folder-actions">
+                <button
+                  type="button"
+                  className="button small ghost"
+                  onClick={() => {
+                    setRenamingFolder(openFolder);
+                    setFolderNameDraft(folderName(openFolder));
+                  }}
+                >
+                  <FolderPen size={13} /> Rename
+                </button>
+                <button type="button" className="button small ghost" onClick={() => void ungroupFolder(openFolder)}>
+                  Remove folder
+                </button>
+              </span>
+            )
+          ) : null}
+          {folders.length === 0 ? (
+            <span className="muted media-chip-hint">Select items and use Move to folder to group them. Use “/” for folders inside folders (Backgrounds/Christmas).</span>
+          ) : canEdit ? (
+            <span className="muted media-chip-hint">Drag items onto a folder to move them.</span>
+          ) : null}
         </div>
         {tags.length > 0 ? (
           <div className="media-chip-row" aria-label="Tags">
@@ -536,7 +677,7 @@ export function MediaLibrary() {
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && bulkFolder.trim()) void moveSelected(bulkFolder.trim());
               }}
-              placeholder="Move to folder…"
+              placeholder={openFolder ? `Move to folder… (e.g. ${openFolder}/New)` : 'Move to folder… (a/b for subfolders)'}
               aria-label="Folder name"
             />
             <datalist id="media-folder-options">
@@ -622,6 +763,15 @@ export function MediaLibrary() {
                 tabIndex={0}
                 className={`media-card ${isSelected ? 'bulk-selected' : ''}`}
                 key={item.id}
+                draggable={canEdit}
+                onDragStart={(event) => {
+                  // Dragging a selected card moves the whole selection.
+                  const ids = isSelected ? selected : [item.id];
+                  event.dataTransfer.setData(MEDIA_DRAG, ids.join(','));
+                  event.dataTransfer.setData('text/plain', item.originalName);
+                  event.dataTransfer.effectAllowed = 'move';
+                }}
+                onDragEnd={() => setDropFolder(null)}
                 onClick={(event) => onCardClick(event, item)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') setPreview(item);

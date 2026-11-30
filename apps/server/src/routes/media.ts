@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import type { FastifyPluginAsync } from 'fastify';
 import type { MediaKind } from '@anthem/shared';
+import { isInFolder, normalizeFolderPath, renameFolderPath } from '@anthem/shared';
 import { config } from '../config.js';
 import { db, transaction } from '../db.js';
 import { requireAuth, requireRole } from '../auth.js';
@@ -234,7 +235,7 @@ export const mediaRoutes: FastifyPluginAsync = async (app) => {
               .filter(Boolean),
           ),
         ].slice(0, 30);
-    const folder = typeof body.folder === 'string' ? body.folder.trim().slice(0, 80) : null;
+    const folder = typeof body.folder === 'string' ? normalizeFolderPath(body.folder) : null;
     const media = toMedia(row);
     let trimStart: number | null = null;
     let trimEnd: number | null = null;
@@ -271,7 +272,7 @@ export const mediaRoutes: FastifyPluginAsync = async (app) => {
     const removeTags = new Set(
       (body.removeTags === undefined ? [] : cleanTags(body.removeTags)).map((tag) => tag.toLowerCase()),
     );
-    const folder = typeof body.folder === 'string' ? body.folder.trim().slice(0, 80) : null;
+    const folder = typeof body.folder === 'string' ? normalizeFolderPath(body.folder) : null;
     if (replaceTags === null && addTags.length === 0 && removeTags.size === 0 && folder === null) {
       return reply.code(400).send({ error: 'Send tags, addTags, removeTags, or folder to update.' });
     }
@@ -296,6 +297,38 @@ export const mediaRoutes: FastifyPluginAsync = async (app) => {
       }
     });
     return { ok: true, updated: updated.length, media: updated };
+  });
+
+  /**
+   * Renames or moves a folder with everything inside it, subfolders included
+   * ("Backgrounds/Xmas" → "Seasonal/Christmas"). An empty `to` takes the items out of the folder,
+   * up into its parent.
+   */
+  app.post('/api/media/folders/rename', { preHandler: requireRole('admin', 'editor') }, async (request, reply) => {
+    const body = (request.body ?? {}) as { from?: unknown; to?: unknown };
+    const from = normalizeFolderPath(body.from);
+    if (!from) return reply.code(400).send({ error: 'Choose a folder to rename.' });
+    let to = normalizeFolderPath(body.to);
+    if (body.to === '' || body.to === null) to = from.split('/').slice(0, -1).join('/');
+    else if (!to) return reply.code(400).send({ error: 'The folder needs a name.' });
+    if (to.toLowerCase() !== from.toLowerCase() && isInFolder(to, from)) {
+      return reply.code(400).send({ error: 'A folder can’t move inside itself.' });
+    }
+    const rows = db.prepare("SELECT id, folder FROM media WHERE folder <> ''").all() as Array<{ id: string; folder: string }>;
+    const update = db.prepare('UPDATE media SET folder = ? WHERE id = ?');
+    let moved = 0;
+    transaction(() => {
+      for (const row of rows) {
+        if (!isInFolder(row.folder, from)) continue;
+        // Case-insensitive match: keep the rest of the stored path as it is.
+        const next = renameFolderPath(row.folder, row.folder.slice(0, from.length), to);
+        if (next !== row.folder) {
+          update.run(next, row.id);
+          moved += 1;
+        }
+      }
+    });
+    return { ok: true, moved, folder: to };
   });
 
   app.post('/api/media/bulk-delete', { preHandler: requireRole('admin', 'editor') }, async (request, reply) => {

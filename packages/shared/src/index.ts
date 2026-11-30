@@ -15,3 +15,4 @@ export * from './screenRoles.js';
 export * from './aspect.js';
 export * from './songSource.js';
 export * from './band.js';
+export * from './mediaLibrary.js';
