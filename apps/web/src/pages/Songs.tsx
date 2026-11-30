@@ -11,6 +11,8 @@ import {
   semitoneDistance,
   SONG_KEYS,
   transposeChordChart,
+  chordsInKey,
+  normalizeKeyName,
   transposeKey,
 } from '@anthem/shared';
 import { api } from '../api';
@@ -65,12 +67,15 @@ export function Songs() {
     }
   });
   const [plainText, setPlainText] = useState('');
+  // View-only: show the chords in another key (the saved chords stay as they are).
+  const [chordViewKey, setChordViewKey] = useState('');
   const [dragSection, setDragSection] = useState<number | null>(null);
   const [dropSection, setDropSection] = useState<number | null>(null);
 
   // Opening another song refreshes the plain-text view.
   useEffect(() => {
     if (draft) setPlainText(songToPlainText(draft));
+    setChordViewKey('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft?.id]);
   const canEdit = user?.role !== 'viewer';
@@ -528,6 +533,32 @@ export function Songs() {
                 </select>
               </div>
 
+              {draft.songKey.trim() && draft.sections.some((section) => (section.chords ?? '').trim()) ? (
+                <div className="transpose-bar chords-view-bar" data-testid="chords-view-bar">
+                  <div>
+                    <span className="eyebrow">Show chords in</span>
+                    <strong>
+                      {chordViewKey && chordViewKey !== draft.songKey
+                        ? `${chordViewKey}, from ${draft.songKey} (the saved chords stay in ${draft.songKey})`
+                        : `${draft.songKey} (as saved)`}
+                    </strong>
+                  </div>
+                  <select
+                    value={chordViewKey || draft.songKey}
+                    onChange={(event) => setChordViewKey(event.target.value === draft.songKey ? '' : event.target.value)}
+                    aria-label="Show chords in key"
+                    title="View the chords in another key without changing the song"
+                  >
+                    {(draft.source?.keys.length ? draft.source.keys.map(normalizeKeyName) : SONG_KEYS.filter((key) =>
+                      draft.songKey.trim().toLowerCase().endsWith('m') ? key.endsWith('m') : !key.endsWith('m'),
+                    )).concat(draft.source?.keys.length && !draft.source.keys.map(normalizeKeyName).includes(normalizeKeyName(draft.songKey)) ? [draft.songKey] : [])
+                      .map((key) => (
+                        <option value={key} key={key}>{key}</option>
+                      ))}
+                  </select>
+                </div>
+              ) : null}
+
               <div className="arrangement-panel">
                 <div className="arrangement-head">
                   <div>
@@ -705,6 +736,12 @@ export function Songs() {
                         rows={4}
                         disabled={!canEdit}
                       />
+                      {chordViewKey && chordViewKey !== draft.songKey && (section.chords ?? '').trim() ? (
+                        <div className="chords-in-key" data-testid="chords-in-key">
+                          <span className="eyebrow">In {chordViewKey}</span>
+                          <pre>{chordsInKey(section.chords ?? '', draft.songKey, chordViewKey)}</pre>
+                        </div>
+                      ) : null}
                       <p className="muted">
                         Chord lines for the band and stage display. Use one line per chord phrase, for example
                         {' '}<code>G  D/F#  Em  C</code>. Bracket chords like <code>[G]</code> work too.

@@ -7,20 +7,25 @@
  * Each entry is a list tried in order. Plain entries are CSS selectors; "text:…" matches a
  * button/link/menu item by its visible text, "aria:…" by its aria-label, "text-prefix:…" /
  * "text-contains:…" any short element by its text, and "heading-section:…" the content of the
- * section whose <h2>/<h3> heading has that text (SongSelect's song page uses those sections).
+ * section whose <h2>/<h3> heading has that text.
  *
  * The scripts below run inside the isolated SongSelect page (sandboxed, no preload) through
  * webContents.executeJavaScript. They only read the rendered page and click visible controls, as a
  * person would. They never call SongSelect's internal API routes and never read cookies, storage or
  * credentials.
  *
- * What is verified against the real site (2026-11-29, signed out): the song page URL layout and its
- * tabs (General / Lyrics / Chords / Lead / Vocal), the title <h1>, the "Authors" section with
- * a.authors links, and the "Copyrights" / "Administrators" sections (filled in after loading, and
- * only when signed in). The signed-in lyrics, chord and lead pages could not be seen from here: their
- * reading uses heuristics (section labels such as "Verse 1", key-like options, "Download" buttons)
- * with structured selectors first. snapshot() records the page structure (no lyric text) in the
- * SongSelect log when a step fails, so the selectors can be adjusted.
+ * Verified against the real site (2026-11-29):
+ * - Song page (signed out): title <h1>, tabs a.nav-product-link (General / Lyrics / Chords / Lead /
+ *   Vocal), "Authors" section with a.authors links, "Copyrights" / "Administrators" sections that
+ *   fill in after loading (signed in only). "Key: …" texts there belong to related videos.
+ * - Lyrics page (signed in, from the SongSelect log): div.lyric-section > h3.heading-text (label) +
+ *   div.lyrics-text (one per line); toolbar button[title="Export"]. Note the page also has an icon
+ *   <i class="fa-ccli-lyrics">, so "any class containing 'lyrics'" is NOT a safe container selector.
+ * - Chord / lead sheet pages (signed in): toolbar button[title="Transpose Key"] showing the current
+ *   key, button[title="Export"], sheet in #ChordSheetViewerContainer.sheet-music-chords.
+ * Not yet seen: the contents of the Transpose Key and Export menus. Those use the listed
+ * selectors first and then "items that appeared after the click" with key-like / "PDF" text.
+ * snapshot() records menus that are open, so the log shows them when a step fails.
  */
 const SELECTORS = {
   // Song page metadata
@@ -28,24 +33,27 @@ const SELECTORS = {
   ccliNumber: ['[data-testid="ccli-number"]', 'text-prefix:CCLI Song #', 'text-prefix:CCLI Song Number', 'text-prefix:CCLI #'],
   artist: ['[data-testid="song-artist"]', '.song-artist', 'heading-section:Artists', 'heading-section:Artist'],
   writers: ['[data-testid="song-writers"]', 'heading-section:Authors', 'heading-section:Writers', '.authors'],
-  // The song page has no reliable key field ("Key: …" texts there belong to related videos); the key comes from the chord sheet's key selector.
+  // The song page has no reliable key field; the key comes from the chord sheet's key control.
   key: ['[data-testid="song-key"]', '.song-key', 'text-prefix:Original Key'],
   copyright: ['[data-testid="song-copyright"]', 'heading-section:Copyrights', 'heading-section:Copyright', '.copyright'],
   administrators: ['heading-section:Administrators'],
-  // Lyrics page (structured first; readLyrics falls back to section-label heuristics)
-  lyricsContainer: ['[data-testid="song-lyrics"]', '.song-viewer', '.lyrics', '[class*="lyrics" i]', '#lyrics'],
-  lyricsSection: ['[data-testid="lyric-section"]', '.song-section', '.lyric-section'],
-  lyricsSectionLabel: ['[data-testid="section-label"]', '.section-label', 'h3', 'h4'],
-  lyricsLine: ['[data-testid="lyric-line"]', '.lyric-line', 'p'],
-  // Key selector (chord / lead sheet pages)
-  keySelector: ['[data-testid="key-select"]', 'select[aria-label*="key" i]', 'button[aria-label*="key" i]', '[role="combobox"][aria-label*="key" i]', 'select[name*="key" i]', '[id*="key" i] select'],
-  keyOption: ['[data-testid="key-option"]', '[role="option"]', '[role="menuitem"]', '[role="menuitemradio"]', 'li'],
-  currentKey: ['[data-testid="current-key"]', '[aria-selected="true"]'],
+  // Lyrics page
+  lyricsContainer: ['[data-testid="song-lyrics"]', '.music-sheet', '.sheet-container', '.song-viewer', 'div.lyrics', '#lyrics'],
+  lyricsSection: ['[data-testid="lyric-section"]', '.lyric-section', '.song-section'],
+  lyricsSectionLabel: ['[data-testid="section-label"]', '.heading-text', '.section-label', 'h3', 'h4'],
+  lyricsLine: ['[data-testid="lyric-line"]', '.lyrics-text', '.lyric-line', 'p'],
+  // Chord sheet text (chords over lyrics), read in the sheet's current key
+  chordSheet: ['[data-testid="chord-sheet"]', '#ChordSheetViewerContainer', '.sheet-music-chords', '.chord-sheet'],
+  // Key control (chord / lead sheet pages): a button that opens the list of keys, or a <select>
+  keySelector: ['[data-testid="key-select"]', 'button[title="Transpose Key"]', 'button[title*="transpose" i]', 'select[aria-label*="key" i]', 'button[aria-label*="key" i]', '[role="combobox"][aria-label*="key" i]', 'select[name*="key" i]'],
+  keyOption: ['[data-testid="key-option"]', '.dropdown-menu [role="menuitem"]', '[role="menu"] [role="menuitem"]', '[role="listbox"] [role="option"]', '[role="menuitemradio"]', '.dropdown-menu li', '.dropdown-menu a', '.dropdown-menu button'],
   // Export / download controls
-  exportMenu: ['[data-testid="export-menu"]', 'aria:Export', 'text:Export', 'aria:Download', 'text:Download'],
-  lyricsDownloadButton: ['#lyricsDownloadButton', '[data-testid="lyrics-download"]', 'aria:Download', 'text:Download', 'text:Download Lyrics'],
-  chordSheetDownloadButton: ['#chordSheetDownloadButton', '[data-testid="chords-download-pdf"]', 'aria:Download PDF', 'text:Download PDF', 'text:PDF', 'text-prefix:Download PDF'],
-  leadSheetDownloadButton: ['#leadSheetDownloadButton', '[data-testid="lead-download-pdf"]', 'aria:Download PDF', 'text:Download PDF', 'text:PDF', 'text-prefix:Download PDF'],
+  exportMenu: ['[data-testid="export-menu"]', 'button[title="Export"]', 'aria:Export', 'text:Export'],
+  lyricsDownloadButton: ['#lyricsDownloadButton', '[data-testid="lyrics-download"]', 'text:Text File', 'text:Text', 'text:TXT', 'text-prefix:Download Lyrics'],
+  chordSheetDownloadButton: ['#chordSheetDownloadButton', '[data-testid="chords-download-pdf"]', 'text:Download PDF', 'text:PDF', 'text-prefix:PDF', 'aria:Download PDF'],
+  leadSheetDownloadButton: ['#leadSheetDownloadButton', '[data-testid="lead-download-pdf"]', 'text:Download PDF', 'text:PDF', 'text-prefix:PDF', 'aria:Download PDF'],
+  // Second step some export menus show (a dialog with a final "Download" button)
+  confirmDownload: ['[data-testid="confirm-download"]', '[role="dialog"] button[type="submit"]', 'text:Download'],
   // Pages SongSelect shows instead of the content (verification, limits)
   challenge: [
     '[data-testid="challenge"]',
@@ -60,9 +68,17 @@ const SELECTORS = {
   signIn: ['[data-testid="sign-in"]', '.round-sign-in-btn', 'a[href*="signin" i]', 'a[href*="sign-in" i]', 'text:Sign In', 'text:Log In'],
 };
 
+/** Text that identifies the right menu item when the listed selectors don't match. */
+const PATTERNS = {
+  chordSheetDownloadButton: '\\bpdf\\b',
+  leadSheetDownloadButton: '\\bpdf\\b',
+  lyricsDownloadButton: '\\b(txt|text)\\b',
+};
+
 /** Shared helpers, inlined into every page script. */
 const HELPERS = String.raw`
-const __visible = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+const __wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const __visible = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && !el.closest('#CybotCookiebotDialog');
 const __clickable = () => [...document.querySelectorAll('button, a, [role="button"], [role="menuitem"], [role="menuitemradio"], [role="option"], li, summary, label')];
 const __texty = () => [...document.querySelectorAll('body *')].filter((el) => el.childElementCount < 3 && !el.closest('#CybotCookiebotDialog'));
 const __norm = (value) => (value || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -84,18 +100,7 @@ function __all(list, root) {
       found = __texty().filter((el) => __norm(el.textContent).includes(want));
     } else if (entry.startsWith('heading-section:')) {
       const want = __norm(entry.slice(16));
-      found = [...root.querySelectorAll('h2, h3')]
-        .filter((h) => __norm(h.textContent) === want)
-        .map((h) => {
-          // The section's content: everything after the heading inside its section/parent.
-          const box = document.createElement('div');
-          let node = h.nextElementSibling;
-          const parts = [];
-          while (node) { parts.push(node); node = node.nextElementSibling; }
-          box.__parts = parts;
-          return parts[0] || null;
-        })
-        .filter(Boolean);
+      found = [...root.querySelectorAll('h2, h3')].filter((h) => __norm(h.textContent) === want).map((h) => h.nextElementSibling).filter(Boolean);
     } else {
       try { found = [...root.querySelectorAll(entry)]; } catch (e) { found = []; }
     }
@@ -106,7 +111,27 @@ function __all(list, root) {
 }
 const __one = (list, root) => __all(list, root)[0] || null;
 const __text = (list) => { const el = __one(list); return el ? (el.innerText || el.textContent || '').trim() : ''; };
-const __isKey = (text) => /^[A-G](#|b|♯|♭)?(m)?$/.test((text || '').trim());
+// A key name as SongSelect may print it: A, Bb, F#, F♯, Gm, "F#/Gb".
+const __KEY = /^[A-G](#|b|♯|♭)?m?(\s*\/\s*[A-G](#|b|♯|♭)?m?)?$/;
+const __keyText = (value) => (value || '').replace(/\s+/g, ' ').trim().replace(/^key[:\s]*/i, '');
+const __isKey = (value) => __KEY.test(__keyText(value));
+// Visible clickable leaves right now (to find what a click opened).
+const __snapshotItems = () => new Set([...document.querySelectorAll('a, button, li, [role="menuitem"], [role="menuitemradio"], [role="option"], span, div')].filter((el) => el.childElementCount === 0 && __visible(el)));
+const __newItems = (before) => [...__snapshotItems()].filter((el) => !before.has(el));
+function __keyControl(S) {
+  const control = __one(S.keySelector);
+  if (control) return control;
+  // A <select> whose options all look like keys.
+  return [...document.querySelectorAll('select')].find((el) => __visible(el) && [...el.options].filter((o) => __isKey(o.textContent)).length >= 6) || null;
+}
+// The element a person would actually click for a matched item: the link/button inside or around it.
+const __activator = (el) => (el && !/^(A|BUTTON)$/.test(el.tagName) ? el.querySelector("a, button") || el.closest("a, button, [role=\"menuitem\"], [role=\"option\"]") || el : el);
+const __closeMenus = async () => {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  await __wait(150);
+};
 `;
 
 /** Builds an executeJavaScript source: helpers + the function, called with JSON args. */
@@ -125,47 +150,46 @@ function readMetadataScript(S) {
   };
   const writersEl = __one(S.writers);
   const writerLinks = writersEl ? [...writersEl.querySelectorAll('a')].map((a) => a.textContent.trim()).filter(Boolean) : [];
-  const copyrightEl = __one(S.copyright);
-  const adminEl = __one(S.administrators);
   const lines = (el) => (el ? (el.innerText || '').split('\n').map((line) => line.trim()).filter(Boolean) : []);
-  const copyrightLines = lines(copyrightEl);
-  const adminLines = lines(adminEl);
-  const loading = !!document.querySelector('section .placeholder');
+  const copyrightLines = lines(__one(S.copyright));
+  const adminLines = lines(__one(S.administrators));
   return {
     title: __text(S.title).split('\n')[0].trim(),
     ccliNumber: strip(__text(S.ccliNumber), ['CCLI Song Number', 'CCLI Song #', 'CCLI #', 'CCLI']).replace(/\D/g, ''),
     artist: strip(__text(S.artist), ['Artist', 'By']),
     writers: writerLinks.length ? writerLinks.join(', ') : strip(__text(S.writers), ['Writers', 'Authors', 'Written by']),
-    key: strip(__text(S.key), ['Original Key', 'Key -', 'Key:', 'Key']).split(/[\s|]/)[0] || '',
+    key: strip(__text(S.key), ['Original Key']).split(/[\s|]/)[0] || '',
     copyright: [...copyrightLines, ...(adminLines.length ? [`Admin. by ${adminLines.join(', ')}`] : [])].join('\n'),
-    loading,
+    loading: !!document.querySelector('section .placeholder'),
   };
 }
 
 /** Reads the rendered lyrics into sections (label + lines), keeping order and line breaks. */
 function readLyricsScript(S) {
+  const clean = (value) => (value || '').replace(/ /g, ' ').replace(/\s+$/g, '');
   const container = __one(S.lyricsContainer);
-  if (container) {
-    const structured = __all(S.lyricsSection, container).map((section) => {
-      const labelEl = __one(S.lyricsSectionLabel, section);
-      const label = labelEl ? (labelEl.textContent || '').trim() : '';
-      const lines = __all(S.lyricsLine, section)
-        .filter((line) => line !== labelEl)
-        .map((line) => (line.innerText || line.textContent || '').replace(/ /g, ' ').replace(/\s+$/g, ''));
-      return { label, text: lines.join('\n').trim() };
-    }).filter((section) => section.text || section.label);
-    if (structured.length) return { found: true, sections: structured, how: 'structured' };
-  }
+  // Sections inside the lyrics container, or anywhere on the page.
+  const sectionEls = (container && __all(S.lyricsSection, container).length ? __all(S.lyricsSection, container) : __all(S.lyricsSection));
+  const structured = sectionEls.map((section) => {
+    const labelEl = __one(S.lyricsSectionLabel, section);
+    const label = labelEl ? (labelEl.textContent || '').trim() : '';
+    let lines = __all(S.lyricsLine, section).filter((line) => line !== labelEl && !labelEl?.contains(line)).map((line) => clean(line.innerText || line.textContent));
+    if (!lines.length) {
+      // No line elements: the section's own text minus its label.
+      lines = (section.innerText || '').split('\n').map(clean).filter((line) => line && line.trim() !== label);
+    }
+    return { label, text: lines.filter((line) => line.trim()).join('\n').trim() };
+  }).filter((section) => section.text);
+  if (structured.length) return { found: true, sections: structured, how: 'structured' };
   // Heuristic: section labels ("Verse 1", "Chorus", …) on their own line, lyrics after them, until
   // the copyright / CCLI footer.
   const LABEL = /^(verse|chorus|pre-?chorus|bridge|tag|intro|outro|ending|interlude|instrumental|refrain|coda|vamp|turnaround|misc(ellaneous)?|channel|breakdown|hook|post-?chorus)( \d+[a-z]?)?$/i;
   const STOP = /^(ccli|©|copyright|for use solely|ccli song|ccli license|terms of use|note:)/i;
   const root = container || document.querySelector('main') || document.body;
-  const lines = (root.innerText || '').split('\n').map((line) => line.replace(/ /g, ' ').replace(/\s+$/g, ''));
   const sections = [];
   let current = null;
-  for (const raw of lines) {
-    const line = raw.trim();
+  for (const raw of (root.innerText || '').split('\n')) {
+    const line = clean(raw).trim();
     if (LABEL.test(line)) {
       current = { label: line, lines: [] };
       sections.push(current);
@@ -176,77 +200,131 @@ function readLyricsScript(S) {
     // Blank lines inside a section come from paragraph spacing, not from the lyrics.
     if (line) current.lines.push(line);
   }
-  const parsed = sections
-    .map((section) => ({ label: section.label, text: section.lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() }))
-    .filter((section) => section.text);
+  const parsed = sections.map((section) => ({ label: section.label, text: section.lines.join('\n').trim() })).filter((section) => section.text);
   return { found: parsed.length > 0, sections: parsed, how: 'labels' };
 }
 
-/** Lists the keys offered by the visible key selector, the current key, and whether one exists. */
-function readKeysScript(S) {
-  const asKey = (text) => (text || '').replace(/\s+/g, ' ').trim().replace(/^key[:\s]*/i, '');
-  let selector = __one(S.keySelector);
-  // Heuristic: a <select> whose options all look like keys.
-  if (!selector || (selector.tagName !== 'SELECT' && !selector.getAttribute('aria-haspopup') && !selector.getAttribute('aria-expanded'))) {
-    const select = [...document.querySelectorAll('select')].find((el) => __visible(el) && [...el.options].length >= 6 && [...el.options].filter((o) => __isKey(o.textContent)).length >= 6);
-    if (select) selector = select;
+/**
+ * Reads the chord sheet as text in its current key: per section, the chord lines (lyric lines are
+ * dropped; the lyrics come from the lyrics page). Used for Anthem's own transposing.
+ */
+function readChordSheetScript(S) {
+  const container = __one(S.chordSheet);
+  if (!container) return { found: false, sections: [] };
+  const CHORD = /^[([]*[A-G](#|b|♯|♭)?(m|maj|min|dim|aug|sus|add|M|\+|°|ø|\d|\(|\)|b|#|♭|♯|\/[A-G](#|b|♯|♭)?)*[)\]]*$/;
+  const isChordLine = (line) => {
+    const tokens = line.trim().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return false;
+    return tokens.filter((token) => CHORD.test(token) || /^[|%x\-–.:]+$/.test(token)).length / tokens.length >= 0.75 && tokens.some((token) => CHORD.test(token));
+  };
+  const LABEL = /^(verse|chorus|pre-?chorus|bridge|tag|intro|outro|ending|interlude|instrumental|refrain|coda|vamp|turnaround|misc(ellaneous)?|channel|breakdown|hook|post-?chorus)( \d+[a-z]?)?$/i;
+  const sections = [];
+  let current = null;
+  for (const raw of (container.innerText || '').split('\n')) {
+    const line = raw.replace(/ /g, ' ').replace(/\s+$/g, '');
+    if (LABEL.test(line.trim())) {
+      current = { label: line.trim(), chords: [] };
+      sections.push(current);
+      continue;
+    }
+    if (current && isChordLine(line)) current.chords.push(line.trim().replace(/♯/g, '#').replace(/♭/g, 'b'));
   }
-  if (!selector) return { found: false, keys: [], current: '' };
-  if (selector.tagName === 'SELECT') {
-    const keys = [...selector.options].map((option) => asKey(option.textContent)).filter((text) => __isKey(text));
-    return { found: true, keys, current: asKey(selector.selectedOptions[0]?.textContent) };
-  }
-  // Button + list: open it, read the key-like options, close it again.
-  const wasOpen = selector.getAttribute('aria-expanded') === 'true';
-  if (!wasOpen) selector.click();
-  const keys = __all(S.keyOption).map((el) => asKey(el.textContent)).filter((text) => __isKey(text));
-  const currentEl = __one(S.currentKey);
-  const current = asKey(currentEl && __isKey(asKey(currentEl.textContent)) ? currentEl.textContent : selector.getAttribute('data-value') || selector.textContent);
-  if (!wasOpen) {
-    if (selector.getAttribute('aria-expanded') === 'true') selector.click();
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  }
-  return { found: keys.length > 0, keys: [...new Set(keys)], current: __isKey(current) ? current : '' };
+  const parsed = sections.map((section) => ({ label: section.label, chords: section.chords.join('\n') })).filter((section) => section.chords);
+  return { found: parsed.length > 0, sections: parsed };
 }
 
-/** Picks a key in the visible key selector, the way a person would. */
-function selectKeyScript(S, key) {
-  let selector = __one(S.keySelector);
-  if (!selector || (selector.tagName !== 'SELECT' && !selector.getAttribute('aria-haspopup') && !selector.getAttribute('aria-expanded'))) {
-    const select = [...document.querySelectorAll('select')].find((el) => __visible(el) && [...el.options].filter((o) => __isKey(o.textContent)).length >= 6);
-    if (select) selector = select;
+/** Lists the keys offered by the key control, and the current key. Opens and closes its menu. */
+async function readKeysScript(S) {
+  const control = __keyControl(S);
+  if (!control) return { found: false, keys: [], current: '' };
+  if (control.tagName === 'SELECT') {
+    const keys = [...control.options].map((option) => __keyText(option.textContent)).filter(__isKey);
+    return { found: keys.length > 0, keys: [...new Set(keys)], current: __keyText(control.selectedOptions[0]?.textContent) };
   }
-  if (!selector) return { ok: false, reason: 'no-key-selector' };
-  if (selector.tagName === 'SELECT') {
-    const option = [...selector.options].find((entry) => (entry.textContent || '').trim().replace(/^key[:\s]*/i, '') === key);
+  const currentText = __keyText(control.innerText || control.textContent || control.getAttribute('data-value'));
+  const before = __snapshotItems();
+  control.click();
+  await __wait(400);
+  let items = __all(S.keyOption).filter((el) => __isKey(el.textContent));
+  if (!items.length) items = __newItems(before).filter((el) => __isKey(el.textContent));
+  const keys = [...new Set(items.map((el) => __keyText(el.textContent)))];
+  const marked = items.find((el) => el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-checked') === 'true' || /\b(active|selected|current)\b/.test(el.className || '') || /\b(active|selected|current)\b/.test(el.parentElement?.className || ''));
+  await __closeMenus();
+  const current = __isKey(currentText) ? currentText : marked ? __keyText(marked.textContent) : '';
+  return { found: keys.length > 0, keys, current };
+}
+
+/** Picks a key with the key control, the way a person would. */
+async function selectKeyScript(S, key) {
+  const control = __keyControl(S);
+  if (!control) return { ok: false, reason: 'no-key-selector' };
+  if (control.tagName === 'SELECT') {
+    const option = [...control.options].find((entry) => __keyText(entry.textContent) === key);
     if (!option) return { ok: false, reason: 'key-not-offered' };
-    selector.focus();
-    selector.value = option.value;
-    selector.dispatchEvent(new Event('input', { bubbles: true }));
-    selector.dispatchEvent(new Event('change', { bubbles: true }));
+    control.focus();
+    control.value = option.value;
+    control.dispatchEvent(new Event('input', { bubbles: true }));
+    control.dispatchEvent(new Event('change', { bubbles: true }));
     return { ok: true };
   }
-  if (selector.getAttribute('aria-expanded') !== 'true') selector.click();
-  const option = __all(S.keyOption).find((el) => (el.textContent || '').trim() === key);
-  if (!option) return { ok: false, reason: 'key-not-offered' };
-  option.click();
+  const before = __snapshotItems();
+  control.click();
+  await __wait(400);
+  let items = __all(S.keyOption).filter((el) => __isKey(el.textContent));
+  if (!items.length) items = __newItems(before).filter((el) => __isKey(el.textContent));
+  const item = items.find((el) => __keyText(el.textContent) === key);
+  if (!item) {
+    await __closeMenus();
+    return { ok: false, reason: 'key-not-offered' };
+  }
+  __activator(item).click();
   return { ok: true };
 }
 
-/** Clicks Export/Download (when there is a menu) and then the given download control. */
-function clickDownloadScript(S, buttonList) {
+/** The current key shown by the key control (no clicking). */
+function currentKeyScript(S) {
+  const control = __keyControl(S);
+  if (!control) return '';
+  if (control.tagName === 'SELECT') return __keyText(control.selectedOptions[0]?.textContent);
+  const text = __keyText(control.innerText || control.textContent);
+  return __isKey(text) ? text : '';
+}
+
+/**
+ * Clicks the download control: directly when visible, otherwise through the Export menu (the item
+ * from the list, or the newly shown item matching `pattern`), then a final "Download" when the menu
+ * opens a dialog. Never clicks anything outside these.
+ */
+async function clickDownloadScript(S, buttonList, pattern) {
   let button = __one(S[buttonList]);
   if (!button) {
     const menu = __one(S.exportMenu);
-    if (menu) {
-      menu.click();
-      button = __one(S[buttonList]);
+    if (!menu) return { ok: false, reason: 'no-download-button' };
+    const before = __snapshotItems();
+    menu.click();
+    await __wait(500);
+    button = __one(S[buttonList]);
+    if (!button && pattern) {
+      const re = new RegExp(pattern, 'i');
+      const candidates = __newItems(before).filter((el) => re.test(el.textContent || '') || re.test(el.getAttribute('title') || '') || re.test(el.getAttribute('aria-label') || ''));
+      button = candidates[0] || null;
+      // Prefer the clickable ancestor (a link/button) of a matching label.
+      if (button && !/^(A|BUTTON)$/.test(button.tagName)) button = button.closest('a, button, [role="menuitem"], [role="option"], li') || button;
+    }
+    if (!button) {
+      await __closeMenus();
+      return { ok: false, reason: 'no-download-button' };
     }
   }
-  if (!button) return { ok: false, reason: 'no-download-button' };
+  button = __activator(button);
   if (button.disabled || button.getAttribute('aria-disabled') === 'true') return { ok: false, reason: 'download-disabled' };
+  const before = __snapshotItems();
   button.click();
-  return { ok: true };
+  await __wait(600);
+  // Some export menus open a dialog with a final Download button.
+  const confirm = __newItems(before).map((el) => el.closest('button, a') || el).find((el) => /^download$/i.test((el.textContent || '').trim()));
+  if (confirm) confirm.click();
+  return { ok: true, confirmed: !!confirm };
 }
 
 /** True when SongSelect shows a verification / limit / blocked page instead of content. */
@@ -266,9 +344,9 @@ function existsScript(S, names) {
 }
 
 /**
- * The page's structure for the SongSelect log: headings, buttons/links/inputs/selects with their
- * ids, classes, roles, aria-labels and short labels, and which adapter targets matched. No body
- * text (so no lyrics): only labels of 40 characters or less on controls and headings.
+ * The page's structure for the SongSelect log: headings, controls (ids, classes, roles,
+ * aria-labels, titles, short labels), open menus/dialogs and their items, and which adapter
+ * targets matched. No body text (so no lyrics): only labels of 40 characters or less.
  */
 function snapshotScript(S) {
   const label = (el) => {
@@ -282,33 +360,59 @@ function snapshotScript(S) {
     el.getAttribute('role') ? `[role=${el.getAttribute('role')}]` : '',
     el.getAttribute('aria-label') ? `[aria-label="${el.getAttribute('aria-label')}"]` : '',
     el.getAttribute('aria-haspopup') ? '[aria-haspopup]' : '',
+    el.getAttribute('aria-expanded') ? `[aria-expanded=${el.getAttribute('aria-expanded')}]` : '',
     el.getAttribute('data-testid') ? `[data-testid=${el.getAttribute('data-testid')}]` : '',
     el.getAttribute('title') ? `[title="${el.getAttribute('title').slice(0, 40)}"]` : '',
   ].join('');
   const visible = (el) => el.getClientRects().length > 0 && !el.closest('#CybotCookiebotDialog');
   const controls = [...document.querySelectorAll('button, a[href], [role="button"], [role="tab"], select, input, [role="combobox"], [role="listbox"], [aria-haspopup]')]
-    .filter(visible)
-    .slice(0, 120)
+    .filter((el) => visible(el) && !el.closest('nav, footer, .site-nav-section'))
+    .slice(0, 100)
     .map((el) => `${describe(el)}${el.tagName === 'SELECT' ? ` options=${[...el.options].map((o) => o.textContent.trim()).slice(0, 24).join('|')}` : ''} "${label(el)}"`);
   const headings = [...document.querySelectorAll('h1, h2, h3, h4')].filter(visible).slice(0, 40).map((el) => `${describe(el)} "${label(el)}"`);
-  // Containers that look like lyrics or sheets (class names only, child counts).
+  const menus = [...document.querySelectorAll('[role="menu"], [role="listbox"], [role="dialog"], .dropdown-menu, .popover, .modal, [class*="menu" i]')]
+    .filter((el) => visible(el) && !el.closest('nav, footer, .site-nav-section'))
+    .slice(0, 10)
+    .map((el) => `${describe(el)} items=${[...el.querySelectorAll('a, button, li, [role="menuitem"], [role="option"]')].filter(visible).slice(0, 30).map((item) => `${describe(item)} "${label(item)}"`).join(' ; ')}`);
   const containers = [...document.querySelectorAll('main *')]
     .filter((el) => visible(el) && typeof el.className === 'string' && /(lyric|song|sheet|chord|viewer|stanza|verse|section)/i.test(el.className))
-    .slice(0, 40)
+    .slice(0, 30)
     .map((el) => `${describe(el)} children=${el.childElementCount}`);
   const matched = Object.fromEntries(Object.keys(S).map((name) => [name, !!__one(S[name])]));
-  return { url: location.pathname, title: document.title, headings, controls, containers, matched };
+  return { url: location.pathname, title: document.title, headings, controls, menus, containers, matched };
+}
+
+/** Opens the given menu control, records the structure with the menu open, then closes it. */
+async function snapshotMenuScript(S, which) {
+  const control = which === 'key' ? __keyControl(S) : __one(S.exportMenu);
+  if (!control || control.tagName === 'SELECT') return { opened: false };
+  const before = __snapshotItems();
+  control.click();
+  await __wait(500);
+  const label = (el) => {
+    const text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+    return text.length <= 40 ? text : `${text.slice(0, 20)}…(${text.length})`;
+  };
+  const items = __newItems(before).slice(0, 40).map((el) => {
+    const parent = el.closest('a, button, li, [role="menuitem"], [role="option"]') || el;
+    return `${el.tagName.toLowerCase()}${typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.') : ''} in ${parent.tagName.toLowerCase()}${parent.getAttribute('role') ? `[role=${parent.getAttribute('role')}]` : ''}${typeof parent.className === 'string' && parent.className.trim() ? '.' + parent.className.trim().split(/\s+/).slice(0, 3).join('.') : ''} "${label(el)}"`;
+  });
+  await __closeMenus();
+  return { opened: true, which, items };
 }
 
 module.exports = {
   SELECTORS,
   readMetadata: () => script(readMetadataScript, SELECTORS),
   readLyrics: () => script(readLyricsScript, SELECTORS),
+  readChordSheet: () => script(readChordSheetScript, SELECTORS),
   readKeys: () => script(readKeysScript, SELECTORS),
+  currentKey: () => script(currentKeyScript, SELECTORS),
   selectKey: (key) => script(selectKeyScript, SELECTORS, key),
-  clickDownload: (which) => script(clickDownloadScript, SELECTORS, which),
+  clickDownload: (which) => script(clickDownloadScript, SELECTORS, which, PATTERNS[which] ?? null),
   detectChallenge: () => script(detectChallengeScript, SELECTORS),
   detectSignIn: () => script(detectSignInScript, SELECTORS),
   exists: (names) => script(existsScript, SELECTORS, names),
   snapshot: () => script(snapshotScript, SELECTORS),
+  snapshotMenu: (which) => script(snapshotMenuScript, SELECTORS, which),
 };

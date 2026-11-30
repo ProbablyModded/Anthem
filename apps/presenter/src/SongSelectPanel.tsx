@@ -31,6 +31,7 @@ interface SongSelectApi {
   getAnotherKey: (options: { songId: string; key: string; resources: Array<'chords' | 'lead'> }) => Promise<{ song: Song | null; results: Progress[] }>;
   library: () => Promise<Song[]>;
   diagnose?: () => Promise<{ logPath: string | null }>;
+  loadKeys?: () => Promise<SongSelectState>;
   onState: (callback: (state: SongSelectState) => void) => () => void;
   onProgress: (callback: (progress: Progress) => void) => () => void;
   onOpenRequest?: (callback: (request: { songId?: string }) => void) => () => void;
@@ -184,19 +185,29 @@ export function SongSelectPanel({
         </div>
         {!showLibrary ? (
           <div className="ss-add">
-            <select
-              className="p-input ss-key"
-              aria-label="Key for the chord and lead sheets"
-              value={pickedKey}
-              disabled={!song || state?.busy}
-              onChange={(event) => setPickedKey(event.target.value)}
-              title={keys.length ? 'Key for the chord and lead sheet PDFs' : 'Open the chord sheet to see every key SongSelect offers'}
-            >
-              <option value="">{defaultKey ? `Default (${defaultKey})` : 'Default key'}</option>
-              {keys.filter((key) => key !== defaultKey).map((key) => (
-                <option key={key} value={key}>{key}</option>
-              ))}
-            </select>
+            <label className="ss-key-label">
+              <span>Key</span>
+              <select
+                className="p-input ss-key"
+                aria-label="Key for the chord and lead sheets"
+                value={pickedKey}
+                disabled={!song || state?.busy}
+                onChange={(event) => {
+                  if (event.target.value === '__load') {
+                    void api.loadKeys?.();
+                    return;
+                  }
+                  setPickedKey(event.target.value);
+                }}
+                title="The chord and lead sheet PDFs come in this key; Anthem shows the chords in any key"
+              >
+                <option value="">{defaultKey ? `${defaultKey} (default)` : 'Song’s default key'}</option>
+                {keys.filter((key) => key !== defaultKey).map((key) => (
+                  <option key={key} value={key}>{key}</option>
+                ))}
+                {keys.length === 0 && api.loadKeys ? <option value="__load">Show all keys…</option> : null}
+              </select>
+            </label>
             <button type="button" className="p-button primary" disabled={!song || state?.busy} onClick={() => void addSong()}>
               {state?.busy ? <Loader2 size={14} className="spin" /> : <Music2 size={14} />} {state?.busy ? 'Importing…' : 'Add this song'}
             </button>

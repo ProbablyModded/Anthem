@@ -171,3 +171,21 @@ export function transposeChordChart(text: string, semitones: number, preferFlatN
     })
     .join('\n');
 }
+
+/** "F♯" / "B♭" (as some catalogs print them) → "F#" / "Bb". */
+export function normalizeKeyName(key: string): string {
+  return key.trim().replace(/♯/g, '#').replace(/♭/g, 'b');
+}
+
+/**
+ * Chords written in `fromKey`, shown in `toKey` (the original text is left as it is). Spelling
+ * follows the target key: flats for flat keys (F, Bb, Eb…), sharps otherwise. Returns the original
+ * when either key can't be read.
+ */
+export function chordsInKey(text: string, fromKey: string, toKey: string): string {
+  const from = normalizeKeyName(fromKey);
+  const to = normalizeKeyName(toKey);
+  const distance = semitoneDistance(from, to);
+  if (distance === null || distance === 0) return text;
+  return transposeChordChart(text, distance, prefersFlats(to));
+}

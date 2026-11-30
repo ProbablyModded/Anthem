@@ -46,3 +46,26 @@ describe('chord transposition', () => {
     assert.equal(transposeChordChart('G  C  D', 1, true), 'Ab  Db  Eb');
   });
 });
+
+describe('chords shown in another key', () => {
+  it('moves every chord by the key difference, keeping slash chords and qualities', async () => {
+    const { chordsInKey } = await import('./transpose.js');
+    const chart = 'G  D/F#  Em7  Cadd9\nGsus4  Dsus  Am7/G  Bdim  Cmaj7';
+    assert.equal(chordsInKey(chart, 'G', 'A'), 'A  E/G#  F#m7  Dadd9\nAsus4  Esus  Bm7/A  C#dim  Dmaj7');
+    // Down a whole step into a flat key: flats.
+    assert.equal(chordsInKey('C  G/B  Am  F', 'C', 'Bb'), 'Bb  F/A  Gm  Eb');
+    // From a flat key into a sharp key: sharps.
+    assert.equal(chordsInKey('Bb  F/A  Gm7  Eb2', 'Bb', 'E'), 'E  B/D#  C#m7  A2');
+    // SongSelect-style ♯ / ♭ key names are understood.
+    assert.equal(chordsInKey('A  D/F#', 'A', 'B♭'), 'Bb  Eb/G');
+    // Lyrics with bracketed chords move too; plain words are left alone.
+    assert.equal(chordsInKey('[G]Amazing [C]grace', 'G', 'A'), '[A]Amazing [D]grace');
+  });
+
+  it('leaves the text alone when it can\'t tell the keys', async () => {
+    const { chordsInKey } = await import('./transpose.js');
+    assert.equal(chordsInKey('G D', '', 'A'), 'G D');
+    assert.equal(chordsInKey('G D', 'G', 'G'), 'G D');
+    assert.equal(chordsInKey('G D', 'G', 'nope'), 'G D');
+  });
+});

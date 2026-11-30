@@ -196,7 +196,14 @@ Still to do:
     - Each song keeps its CCLI ID, page URLs, offered keys and attribution in songs.source (migration v22). Files are stored unmodified under song-files/{CCLI}/{resource}/{key}/ on the server.
     - Pages are driven only by reading and clicking the rendered page. All selectors live in apps/presenter/electron/songselect-adapter.cjs. No internal routes are called, and no download URLs are stored or reused.
     - One download at a time with pauses. Existing files are skipped, so a re-run resumes. A verification or limit page stops the import and says what was not imported. Lyric text is never logged.
-    - Tested only against a local mock of SongSelect. The real site's selectors, key switching and download limits are still unverified and need a check with a real account.
+    - Checked against the real site (2026-11-29/30): the song page, the lyrics page structure and the chord sheet's "Transpose Key" and "Export" buttons. Still unverified: what's inside those two menus, key switching, and download limits. When a step fails, the presenter's songselect.log records the page structure and the open menus.
+    - Chords are also read as text from the chord sheet in the song's default key, and the web Songs page shows them in any key (view only; the saved chords stay in the original key).
+- [ ] SongSelect import on the server:
+  - Today the presenter's embedded SongSelect browser is the only way to import; the server and the web app have no SongSelect browser session (the web Songs page sends people to the presenter).
+  - Options to weigh:
+    - An official CCLI API or partnership: the preferred route. See [CCLI_PARTNERSHIP.md](CCLI_PARTNERSHIP.md).
+    - A server-side headless browser session. This raises the same terms-of-use questions, plus storing and refreshing a CCLI sign-in on the server.
+    - Importing the files a licensed user downloads themselves (SongSelect .usr / .txt / ChordPro / PDF), uploaded through the web app.
 
 ## Milestone 5 — Operations
 

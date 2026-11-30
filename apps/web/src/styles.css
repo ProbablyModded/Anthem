@@ -1299,3 +1299,5 @@ input[type="color"]::-moz-color-swatch { border: none; border-radius: 5px; }
 .songselect-file:hover { border-color: var(--accent); }
 .songselect-link { font-size: 11px; }
 .songselect-help ol { margin: 8px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.chords-in-key { margin-top: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(240, 163, 94, 0.35); background: var(--accent-soft); }
+.chords-in-key pre { margin: 4px 0 0; font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre-wrap; }

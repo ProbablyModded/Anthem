@@ -24,6 +24,9 @@ const PARTITION = 'persist:songselect';
 
 class StopImport extends Error {}
 
+/** The song's copyright footer is one line: SongSelect's copyright and "Admin. by" lines, joined. */
+const oneLine = (text) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).join(' · ');
+
 // Same rules as packages/shared/src/songSource.ts (the Electron main process can't load the TS package).
 const VIEWS = { viewlyrics: 'lyrics', viewchordsheet: 'chords', viewleadsheet: 'lead' };
 function parseSongSelectUrl(href, allowedOrigins) {
@@ -89,7 +92,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
   async function logSnapshot(reason) {
     if (!view || view.webContents.isDestroyed()) return;
     try {
-      const snap = await view.webContents.executeJavaScript(adapter.snapshot(), true);
+      const snap = await exec(adapter.snapshot());
       log(`page structure (${reason}): ${JSON.stringify(snap)}`);
     } catch (error) {
       log(`page structure (${reason}) unavailable: ${error.message}`);
@@ -218,15 +221,36 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
   }
 
   /** After a navigation: read the song's key and (on a sheet page) the offered keys, for the dropdown. */
+  /** Opens the key or Export menu, records what it shows (no lyric text), and closes it. */
+  async function logMenu(which) {
+    if (!view || view.webContents.isDestroyed()) return;
+    try {
+      const snap = await exec(adapter.snapshotMenu(which));
+      log(`${which} menu: ${JSON.stringify(snap)}`);
+    } catch (error) {
+      log(`${which} menu unavailable: ${error.message}`);
+    }
+  }
+
+  /**
+   * After a navigation: the keys for the picker. A song already in the library brings its stored
+   * keys; a chord or lead sheet page lists them from its key control.
+   */
   async function refreshPageInfo() {
     if (!view || busy) return;
     const page = parsePage(view.webContents.getURL());
     if (!page) return;
     await sleep(400 * waitScale);
     try {
-      if (page.view === 'chords' || page.view === 'lead') {
+      const stored = (await api('GET', `/api/songs?ccli=${encodeURIComponent(page.ccliId)}`).catch(() => ({ songs: [] }))).songs.find((entry) => entry.source?.ccliId === page.ccliId);
+      if (stored?.source?.keys?.length) lastInfo = { ...lastInfo, keys: stored.source.keys, currentKey: stored.source.defaultKey };
+      if (busy) return;
+      if ((page.view === 'chords' || page.view === 'lead') && !lastInfo.keys.length) {
         const keys = await exec(adapter.readKeys());
         if (keys?.found) lastInfo = { ...lastInfo, keys: keys.keys, currentKey: keys.current };
+      } else if (page.view === 'chords' || page.view === 'lead') {
+        const current = await exec(adapter.currentKey()).catch(() => '');
+        if (current && !lastInfo.currentKey) lastInfo = { ...lastInfo, currentKey: current };
       } else if (page.view === 'song') {
         const meta = await exec(adapter.readMetadata());
         lastInfo = { ...lastInfo, metaKey: meta?.key ?? '' };
@@ -235,6 +259,24 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
       // Informational only.
     }
     send('songselect-state', stateSnapshot());
+  }
+
+  /** "Load keys" in the picker: open the song's chord sheet, which lists every key SongSelect offers. */
+  async function loadKeys() {
+    if (!view || busy) return stateSnapshot();
+    const page = parsePage(view.webContents.getURL());
+    if (!page) return stateSnapshot();
+    const urls = songSelectUrls(new URL(view.webContents.getURL()).origin, page);
+    if (page.view !== 'chords') await go(urls.chordsUrl, ['keySelector']).catch(() => undefined);
+    const keys = await exec(adapter.readKeys()).catch(() => ({ found: false }));
+    if (keys.found) lastInfo = { ...lastInfo, keys: keys.keys, currentKey: keys.current };
+    else {
+      log(`load keys ${page.ccliId}: key control not found`);
+      await logSnapshot('load keys: key control not found');
+      await logMenu('key');
+    }
+    send('songselect-state', stateSnapshot());
+    return stateSnapshot();
   }
 
   function layout() {
@@ -296,7 +338,13 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
   }
 
   // --- page helpers ---------------------------------------------------------------------------------
-  const exec = (source) => view.webContents.executeJavaScript(source, true);
+  // Page scripts run one at a time: two scripts opening the same menu at once would close it again.
+  let pageQueue = Promise.resolve();
+  const exec = (source) => {
+    const run = pageQueue.then(() => view.webContents.executeJavaScript(source, true));
+    pageQueue = run.catch(() => undefined);
+    return run;
+  };
 
   /** Loads a page and waits until one of the named adapter targets (or a challenge) has rendered. */
   async function go(url, waitFor, timeoutMs = 15000) {
@@ -385,14 +433,18 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
       return { song, status: 'missing' };
     }
     const keys = await exec(adapter.readKeys());
-    if (keys.found && keysSeen) keysSeen(keys.keys, keys.current);
+    log(`${resource}: key control ${keys.found ? `found, ${keys.keys.length} keys, current ${keys.current || '?'}` : 'NOT found'}`);
+    if (!keys.found) await logMenu('key');
+    if (keys.found && keysSeen) await keysSeen(keys.keys, keys.current);
     if (keys.found && !keys.keys.includes(key)) {
       progress(resource, 'failed', `${label}: SongSelect doesn't offer the key ${key}.`);
       return { song, status: 'failed' };
     }
-    if (keys.found && keys.current !== key) {
+    const currentNow = keys.found ? keys.current : await exec(adapter.currentKey()).catch(() => '');
+    if (currentNow !== key) {
       const picked = await exec(adapter.selectKey(key));
       if (!picked.ok) {
+        await logMenu('key');
         progress(resource, 'failed', `${label}: couldn't pick ${key} in the key selector.`);
         return { song, status: 'failed' };
       }
@@ -401,7 +453,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
       while (Date.now() < end) {
         await sleep(200);
         await guard();
-        current = (await exec(adapter.readKeys()).catch(() => ({ current: '' }))).current;
+        current = await exec(adapter.currentKey()).catch(() => '');
         if (current === key) break;
       }
       if (current !== key) {
@@ -416,6 +468,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
     if (!clicked.ok) {
       if (pendingDownload) pendingDownload = null;
       await guard();
+      await logMenu('export');
       progress(resource, clicked.reason === 'no-download-button' ? 'missing' : 'failed', `${label}: ${clicked.reason === 'no-download-button' ? 'no PDF download on this page' : 'the download button is disabled'}.`);
       return { song, status: clicked.reason === 'no-download-button' ? 'missing' : 'failed' };
     }
@@ -423,6 +476,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
     if (download.state !== 'completed') {
       if (download.path) await fs.promises.rm(download.path, { force: true }).catch(() => undefined);
       await guard();
+      if (download.state === 'none') await logMenu('export');
       progress(resource, 'failed', `${label} in ${key}: the download ${download.state === 'none' ? "didn't start" : `was ${download.state}`}.`);
       return { song, status: 'failed' };
     }
@@ -485,7 +539,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
         if (!existing.sections.length && lyrics.sections.length) fill.sections = lyrics.sections.map((section) => ({ label: section.label, text: section.text, chords: '' }));
         if (meta.title && (!existing.title || existing.title === page.slug.replace(/-/g, ' '))) fill.title = meta.title;
         if (!existing.author && (meta.writers || meta.artist)) fill.author = meta.writers || meta.artist;
-        if (!existing.copyright && meta.copyright) fill.copyright = meta.copyright;
+        if (!existing.copyright && meta.copyright) fill.copyright = oneLine(meta.copyright);
         if (!existing.songKey && meta.key) fill.songKey = meta.key;
         song = (
           await api('PATCH', `/api/songs/${encodeURIComponent(existing.id)}`, {
@@ -505,7 +559,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
             title: meta.title || page.slug.replace(/-/g, ' '),
             author: meta.writers || meta.artist || '',
             ccli: page.ccliId,
-            copyright: meta.copyright || '',
+            copyright: oneLine(meta.copyright || ''),
             songKey: meta.key || '',
             sections: lyrics.sections.map((section) => ({ label: section.label, text: section.text, chords: '' })),
             source: sourceBase,
@@ -514,7 +568,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
         progress('lyrics', 'done', `Lyrics added (${lyrics.sections.length} sections).`);
       }
       // The lyrics page's own download, when it offers one.
-      if (!shared().hasSongFile(song.source, 'lyrics', '') && (await exec(adapter.exists(['lyricsDownloadButton'])).catch(() => false))) {
+      if (!shared().hasSongFile(song.source, 'lyrics', '') && (await exec(adapter.exists(['lyricsDownloadButton', 'exportMenu'])).catch(() => false))) {
         const waiting = expectDownload(8000 * waitScale + 1000);
         const clicked = await exec(adapter.clickDownload('lyricsDownloadButton'));
         const download = clicked.ok ? await waiting : { state: 'none' };
@@ -545,18 +599,37 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
           }
         }
       };
-      let target = key || '';
-      if (!target) {
-        await go(urls.chordsUrl, ['keySelector', 'chordSheetDownloadButton', 'exportMenu']);
-        const found = await exec(adapter.readKeys());
-        if (found.found) {
-          await keysSeen(found.keys, found.current);
-          target = found.current || defaultKey;
-        } else {
-          target = defaultKey;
+      // The chord sheet in its default key: the offered keys, and the chords as text (Anthem
+      // transposes those itself; SongSelect's export is only used for the PDFs).
+      await go(urls.chordsUrl, ['keySelector', 'chordSheet', 'exportMenu']);
+      await guard();
+      const found = await exec(adapter.readKeys());
+      const currentOnPage = found.found ? found.current : await exec(adapter.currentKey()).catch(() => '');
+      log(`import ${page.ccliId}: key control ${found.found ? `found, ${found.keys.length} keys` : 'NOT found'}, current ${currentOnPage || '?'}`);
+      if (found.found) await keysSeen(found.keys, found.current);
+      else {
+        await logSnapshot('chord sheet: key control not found');
+        await logMenu('key');
+      }
+      defaultKey = defaultKey || song.source?.defaultKey || currentOnPage;
+      const sheet = await exec(adapter.readChordSheet()).catch(() => ({ found: false, sections: [] }));
+      log(`import ${page.ccliId}: chord text ${sheet.sections.length} sections`);
+      if (sheet.found && song.sections.length && !song.sections.some((section) => section.chords)) {
+        // Match by section label (in order); the chords stay in the default key.
+        const pool = sheet.sections.map((entry) => ({ ...entry, used: false }));
+        const sections = song.sections.map((section) => {
+          const match = pool.find((entry) => !entry.used && entry.label.toLowerCase() === section.label.toLowerCase());
+          if (!match) return section;
+          match.used = true;
+          return { ...section, chords: match.chords };
+        });
+        if (sections.some((section) => section.chords)) {
+          song = (await api('PATCH', `/api/songs/${encodeURIComponent(song.id)}`, { sections, ...(song.songKey ? {} : { songKey: defaultKey }) })).song;
+          progress('lyrics', 'done', `Chords added as text in ${defaultKey || 'the default key'}; Anthem shows them in any key.`);
         }
       }
-      if (!target) throw new Error("Couldn't tell which key to download (no key selector or song key on the page).");
+      const target = key || currentOnPage || defaultKey;
+      if (!target) throw new Error("Couldn't tell which key to download (no key control or song key on the page).");
       for (const resource of ['chords', 'lead']) {
         const outcome = await downloadSheet({ song, resource, key: target, url: resource === 'chords' ? urls.chordsUrl : urls.leadUrl, progress, keysSeen });
         song = outcome.song;
@@ -617,6 +690,10 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
   /** "Diagnose page": records the open page's structure (no lyric text) in the SongSelect log. */
   async function diagnose() {
     await logSnapshot('Diagnose page');
+    // The key and Export menus' contents (opened and closed again; nothing is downloaded).
+    const page = view ? parsePage(view.webContents.getURL()) : null;
+    if (page && (page.view === 'chords' || page.view === 'lead')) await logMenu('key');
+    if (page && page.view !== 'song') await logMenu('export');
     return { logPath };
   }
 
@@ -625,7 +702,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
     return songs;
   }
 
-  return { open, close, setBounds, navigate, importSong, getAnotherKey, library, diagnose, state: stateSnapshot, layout };
+  return { open, close, setBounds, navigate, importSong, getAnotherKey, library, diagnose, loadKeys, state: stateSnapshot, layout };
 }
 
 module.exports = { createSongSelect, parseSongSelectUrl, songSelectUrls, hasSongFile };
