@@ -46,7 +46,7 @@ const SELECTORS = {
   chordSheet: ['[data-testid="chord-sheet"]', '#ChordSheetViewerContainer', '.sheet-music-chords', '.chord-sheet'],
   // Key control (chord / lead sheet pages): a button that opens the list of keys, or a <select>
   keySelector: ['[data-testid="key-select"]', 'button[title="Transpose Key"]', 'button[title*="transpose" i]', 'select[aria-label*="key" i]', 'button[aria-label*="key" i]', '[role="combobox"][aria-label*="key" i]', 'select[name*="key" i]'],
-  keyOption: ['[data-testid="key-option"]', '.dropdown-menu [role="menuitem"]', '[role="menu"] [role="menuitem"]', '[role="listbox"] [role="option"]', '[role="menuitemradio"]', '.dropdown-menu li', '.dropdown-menu a', '.dropdown-menu button'],
+  keyOption: ['[data-testid="key-option"]', '.dropdown-menu [role="menuitem"]', '[role="menu"] [role="menuitem"]', '[role="listbox"] [role="option"]', '[role="menuitemradio"]', '.dropdown-menu li', '.dropdown-menu a', '.dropdown-menu button', '.toolbar-button-dropdown-item'],
   // Export / download controls
   exportMenu: ['[data-testid="export-menu"]', 'button[title="Export"]', 'aria:Export', 'text:Export'],
   lyricsDownloadButton: ['#lyricsDownloadButton', '[data-testid="lyrics-download"]', 'text:Text File', 'text:Text', 'text:TXT', 'text-prefix:Download Lyrics'],
@@ -75,8 +75,46 @@ const PATTERNS = {
   lyricsDownloadButton: '\\b(txt|text)\\b',
 };
 
+/**
+ * Key names as SongSelect prints them: "Bb", "B♭", "F#/Gb", "Bb (Default)", "Key: Bb", "Gm".
+ * keyName() gives the name in SongSelect's own spelling with ♭/♯ as b/# and extra words dropped
+ * ('' when the text isn't a key); matchKey() finds a requested key among the offered ones, by
+ * spelling first and then by pitch (so Bb picks A# only when A# is the spelling offered).
+ * Plain functions: inlined into the page scripts and used by the importer and the unit tests.
+ */
+function keyName(value) {
+  const text = String(value || '').replace(/♭/g, 'b').replace(/♯/g, '#').replace(/\(.*?\)/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^(key|original key|default key)\s*[:\-]?\s*/i, '').replace(/\s*\b(default|original|current|selected)\b\s*$/i, '').trim();
+  const match = /^([A-Ga-g])\s*([#b]?)\s*(m(?!aj)|min)?(?:\s*\/\s*([A-Ga-g])\s*([#b]?)\s*(m(?!aj)|min)?)?$/.exec(text);
+  if (!match) return '';
+  const one = (letter, accidental, minor) => `${letter.toUpperCase()}${accidental}${minor ? 'm' : ''}`;
+  return match[4] ? `${one(match[1], match[2], match[3])}/${one(match[4], match[5], match[6] || match[3])}` : one(match[1], match[2], match[3]);
+}
+function keyPitches(name) {
+  const BASE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  return String(name || '').split('/').map((part) => {
+    const match = /^([A-G])([#b]?)(m?)$/.exec(part);
+    if (!match) return null;
+    return `${(BASE[match[1]] + (match[2] === '#' ? 1 : match[2] === 'b' ? 11 : 0)) % 12}${match[3]}`;
+  }).filter(Boolean);
+}
+function matchKey(requested, offered) {
+  const want = keyName(requested);
+  if (!want) return '';
+  const names = (offered || []).map(keyName).filter(Boolean);
+  const exact = names.find((name) => name === want || name.split('/').includes(want));
+  if (exact) return exact;
+  const pitches = keyPitches(want);
+  return names.find((name) => keyPitches(name).some((pitch) => pitches.includes(pitch))) || '';
+}
+const sameKey = (a, b) => !!keyName(a) && !!keyName(b) && matchKey(a, [b]) !== '';
+
 /** Shared helpers, inlined into every page script. */
-const HELPERS = String.raw`
+const HELPERS = `${keyName}
+${keyPitches}
+${matchKey}
+const sameKey = ${sameKey};
+` + String.raw`
 const __wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const __visible = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && !el.closest('#CybotCookiebotDialog');
 const __clickable = () => [...document.querySelectorAll('button, a, [role="button"], [role="menuitem"], [role="menuitemradio"], [role="option"], li, summary, label')];
@@ -111,10 +149,10 @@ function __all(list, root) {
 }
 const __one = (list, root) => __all(list, root)[0] || null;
 const __text = (list) => { const el = __one(list); return el ? (el.innerText || el.textContent || '').trim() : ''; };
-// A key name as SongSelect may print it: A, Bb, F#, F♯, Gm, "F#/Gb".
-const __KEY = /^[A-G](#|b|♯|♭)?m?(\s*\/\s*[A-G](#|b|♯|♭)?m?)?$/;
-const __keyText = (value) => (value || '').replace(/\s+/g, ' ').trim().replace(/^key[:\s]*/i, '');
-const __isKey = (value) => __KEY.test(__keyText(value));
+const __keyText = (value) => keyName(value);
+const __isKey = (value) => !!keyName(value);
+const __isDefault = (el) => /\bdefault\b/i.test(el.textContent || '') || /\bdefault\b/i.test(el.getAttribute('title') || '');
+const __label = (el) => (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 30);
 // Visible clickable leaves right now (to find what a click opened).
 const __snapshotItems = () => new Set([...document.querySelectorAll('a, button, li, [role="menuitem"], [role="menuitemradio"], [role="option"], span, div')].filter((el) => el.childElementCount === 0 && __visible(el)));
 const __newItems = (before) => [...__snapshotItems()].filter((el) => !before.has(el));
@@ -218,9 +256,41 @@ function readChordSheetScript(S) {
     return tokens.filter((token) => CHORD.test(token) || /^[|%x\-–.:]+$/.test(token)).length / tokens.length >= 0.75 && tokens.some((token) => CHORD.test(token));
   };
   const LABEL = /^(verse|chorus|pre-?chorus|bridge|tag|intro|outro|ending|interlude|instrumental|refrain|coda|vamp|turnaround|misc(ellaneous)?|channel|breakdown|hook|post-?chorus)( \d+[a-z]?)?$/i;
+  // Lines as drawn: the text pieces grouped by their position on the page (the sheet may be drawn
+  // with positioned spans or SVG text, where innerText has no line breaks or no text at all).
+  const drawnLines = () => {
+    const pieces = [];
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const value = (node.nodeValue || '').replace(/ /g, ' ');
+      if (!value.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      let rect = range.getBoundingClientRect();
+      if (!rect.width && !rect.height && node.parentElement) rect = node.parentElement.getBoundingClientRect();
+      if (!rect.width && !rect.height) continue;
+      pieces.push({ text: value.trim(), top: rect.top + rect.height / 2, left: rect.left, width: rect.width, height: rect.height || 10 });
+    }
+    pieces.sort((a, b) => a.top - b.top || a.left - b.left);
+    const lines = [];
+    for (const piece of pieces) {
+      const line = lines[lines.length - 1];
+      if (line && Math.abs(piece.top - line.top) < Math.max(3, Math.min(piece.height, line.height) * 0.4)) line.pieces.push(piece);
+      else lines.push({ top: piece.top, height: piece.height, pieces: [piece] });
+    }
+    // Gaps between pieces become spaces in proportion to the drawn gap (at least one, at most eight).
+    return lines.map((line) => line.pieces.sort((a, b) => a.left - b.left).reduce((text, piece, index, all) => {
+      if (!index) return piece.text;
+      const prev = all[index - 1];
+      const charWidth = prev.width / Math.max(1, prev.text.length) || 8;
+      const gap = piece.left - (prev.left + prev.width);
+      return text + ' '.repeat(Math.min(8, Math.max(1, Math.round(gap / charWidth)))) + piece.text;
+    }, ''));
+  };
+  const parse = (lines) => {
   const sections = [];
   let current = null;
-  for (const raw of (container.innerText || '').split('\n')) {
+  for (const raw of lines) {
     const line = raw.replace(/ /g, ' ').replace(/\s+$/g, '');
     if (LABEL.test(line.trim())) {
       current = { label: line.trim(), chords: [] };
@@ -229,8 +299,38 @@ function readChordSheetScript(S) {
     }
     if (current && isChordLine(line)) current.chords.push(line.trim().replace(/♯/g, '#').replace(/♭/g, 'b'));
   }
-  const parsed = sections.map((section) => ({ label: section.label, chords: section.chords.join('\n') })).filter((section) => section.chords);
-  return { found: parsed.length > 0, sections: parsed };
+  return sections.map((section) => ({ label: section.label, chords: section.chords.join('\n') })).filter((section) => section.chords);
+  };
+  // Both readings; the drawn one wins when it found chords and kept them on fewer lines (SVG text
+  // and positioned pieces come out of innerText one piece per line).
+  const fromText = parse((container.innerText || '').split('\n'));
+  const fromLayout = parse(drawnLines());
+  const lineCount = (list) => list.reduce((sum, section) => sum + section.chords.split('\n').length, 0);
+  const useLayout = fromLayout.length > 0 && (!fromText.length || lineCount(fromLayout) < lineCount(fromText));
+  const parsed = useLayout ? fromLayout : fromText;
+  const how = useLayout ? 'layout' : 'text';
+  return { found: parsed.length > 0, sections: parsed, how };
+}
+
+/** The chord sheet's structure for the log: tag/class names and counts only, never its text. */
+function chordSheetOutlineScript(S) {
+  const container = __one(S.chordSheet);
+  if (!container) return 'no chord sheet container';
+  const name = (el) => `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.') : ''}`;
+  const walk = (el, depth) => {
+    if (depth > 5) return '…';
+    const groups = [];
+    for (const kid of el.children) {
+      const key = name(kid);
+      const last = groups[groups.length - 1];
+      if (last && last.key === key) last.count += 1; else groups.push({ key, el: kid, count: 1 });
+    }
+    return groups.slice(0, 8).map((group) => `${group.key}${group.count > 1 ? ' x' + group.count : ''}${group.el.children.length ? ' > [' + walk(group.el, depth + 1) + ']' : ''}`).join(', ') + (groups.length > 8 ? ', …' : '');
+  };
+  let textNodes = 0;
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) if ((node.nodeValue || '').trim()) textNodes += 1;
+  return `${name(container)} text-pieces=${textNodes} svg=${container.querySelectorAll('svg').length} canvas=${container.querySelectorAll('canvas').length} img=${container.querySelectorAll('img').length} iframe=${container.querySelectorAll('iframe').length}: [${walk(container, 0)}]`;
 }
 
 /** Lists the keys offered by the key control, and the current key. Opens and closes its menu. */
@@ -238,8 +338,10 @@ async function readKeysScript(S) {
   const control = __keyControl(S);
   if (!control) return { found: false, keys: [], current: '' };
   if (control.tagName === 'SELECT') {
-    const keys = [...control.options].map((option) => __keyText(option.textContent)).filter(__isKey);
-    return { found: keys.length > 0, keys: [...new Set(keys)], current: __keyText(control.selectedOptions[0]?.textContent) };
+    const options = [...control.options].filter((option) => __isKey(option.textContent));
+    const keys = options.map((option) => __keyText(option.textContent));
+    const byDefault = options.find(__isDefault);
+    return { found: keys.length > 0, keys: [...new Set(keys)], current: __keyText(control.selectedOptions[0]?.textContent), defaultKey: byDefault ? __keyText(byDefault.textContent) : '', labels: [...control.options].map(__label) };
   }
   const currentText = __keyText(control.innerText || control.textContent || control.getAttribute('data-value'));
   const before = __snapshotItems();
@@ -249,9 +351,11 @@ async function readKeysScript(S) {
   if (!items.length) items = __newItems(before).filter((el) => __isKey(el.textContent));
   const keys = [...new Set(items.map((el) => __keyText(el.textContent)))];
   const marked = items.find((el) => el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-checked') === 'true' || /\b(active|selected|current)\b/.test(el.className || '') || /\b(active|selected|current)\b/.test(el.parentElement?.className || ''));
+  const byDefault = items.find(__isDefault);
+  const labels = items.map(__label);
   await __closeMenus();
   const current = __isKey(currentText) ? currentText : marked ? __keyText(marked.textContent) : '';
-  return { found: keys.length > 0, keys, current };
+  return { found: keys.length > 0, keys, current, defaultKey: byDefault ? __keyText(byDefault.textContent) : '', labels };
 }
 
 /** Picks a key with the key control, the way a person would. */
@@ -259,7 +363,8 @@ async function selectKeyScript(S, key) {
   const control = __keyControl(S);
   if (!control) return { ok: false, reason: 'no-key-selector' };
   if (control.tagName === 'SELECT') {
-    const option = [...control.options].find((entry) => __keyText(entry.textContent) === key);
+    const wanted = matchKey(key, [...control.options].map((entry) => entry.textContent));
+    const option = wanted ? [...control.options].find((entry) => __keyText(entry.textContent) === wanted) : null;
     if (!option) return { ok: false, reason: 'key-not-offered' };
     control.focus();
     control.value = option.value;
@@ -272,13 +377,14 @@ async function selectKeyScript(S, key) {
   await __wait(400);
   let items = __all(S.keyOption).filter((el) => __isKey(el.textContent));
   if (!items.length) items = __newItems(before).filter((el) => __isKey(el.textContent));
-  const item = items.find((el) => __keyText(el.textContent) === key);
+  const wanted = matchKey(key, items.map((el) => el.textContent));
+  const item = wanted ? items.find((el) => __keyText(el.textContent) === wanted) : null;
   if (!item) {
     await __closeMenus();
     return { ok: false, reason: 'key-not-offered' };
   }
   __activator(item).click();
-  return { ok: true };
+  return { ok: true, key: wanted };
 }
 
 /** The current key shown by the key control (no clicking). */
@@ -424,9 +530,13 @@ async function snapshotMenuScript(S, which) {
 
 module.exports = {
   SELECTORS,
+  keyName,
+  matchKey,
+  sameKey,
   readMetadata: () => script(readMetadataScript, SELECTORS),
   readLyrics: () => script(readLyricsScript, SELECTORS),
   readChordSheet: () => script(readChordSheetScript, SELECTORS),
+  chordSheetOutline: () => script(chordSheetOutlineScript, SELECTORS),
   readKeys: () => script(readKeysScript, SELECTORS),
   currentKey: () => script(currentKeyScript, SELECTORS),
   selectKey: (key) => script(selectKeyScript, SELECTORS, key),

@@ -444,12 +444,25 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
     log(`${resource}: key control ${keys.found ? `found, ${keys.keys.length} keys, current ${keys.current || '?'}` : 'NOT found'}`);
     if (!keys.found) await logMenu('key');
     if (keys.found && keysSeen) await keysSeen(keys.keys, keys.current);
-    if (keys.found && !keys.keys.includes(key)) {
-      progress(resource, 'failed', `${label}: SongSelect doesn't offer the key ${key}.`);
-      return { song, status: 'failed' };
+    if (keys.found) {
+      // Match the way SongSelect spells it ("Bb (Default)", "B♭", "A#"), and keep its spelling.
+      const offered = adapter.matchKey(key, keys.keys);
+      if (!offered) {
+        log(`${resource}: no match for key "${key}" among the offered labels: ${(keys.labels || keys.keys).map((entry) => JSON.stringify(entry)).join(', ')}`);
+        progress(resource, 'failed', `${label}: SongSelect doesn't offer the key ${key}.`);
+        return { song, status: 'failed' };
+      }
+      if (offered !== key) {
+        log(`${resource}: key "${key}" is "${offered}" on SongSelect`);
+        key = offered;
+        if (shared().hasSongFile(song.source, resource, key)) {
+          progress(resource, 'skipped', `${label} in ${key} is already in the library.`);
+          return { song, status: 'skipped' };
+        }
+      }
     }
     const currentNow = keys.found ? keys.current : await exec(adapter.currentKey()).catch(() => '');
-    if (currentNow !== key) {
+    if (!adapter.sameKey(currentNow, key)) {
       const picked = await exec(adapter.selectKey(key));
       if (!picked.ok) {
         await logMenu('key');
@@ -462,9 +475,9 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
         await sleep(200);
         await guard();
         current = await exec(adapter.currentKey()).catch(() => '');
-        if (current === key) break;
+        if (adapter.sameKey(current, key)) break;
       }
-      if (current !== key) {
+      if (!adapter.sameKey(current, key)) {
         progress(resource, 'failed', `${label}: the page didn't switch to ${key}.`);
         return { song, status: 'failed' };
       }
@@ -614,14 +627,15 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
       const found = await exec(adapter.readKeys());
       const currentOnPage = found.found ? found.current : await exec(adapter.currentKey()).catch(() => '');
       log(`import ${page.ccliId}: key control ${found.found ? `found, ${found.keys.length} keys` : 'NOT found'}, current ${currentOnPage || '?'}`);
-      if (found.found) await keysSeen(found.keys, found.current);
+      if (found.found) await keysSeen(found.keys, found.defaultKey || found.current);
       else {
         await logSnapshot('chord sheet: key control not found');
         await logMenu('key');
       }
-      defaultKey = defaultKey || song.source?.defaultKey || currentOnPage;
+      defaultKey = defaultKey || song.source?.defaultKey || found.defaultKey || currentOnPage;
       const sheet = await exec(adapter.readChordSheet()).catch(() => ({ found: false, sections: [] }));
-      log(`import ${page.ccliId}: chord text ${sheet.sections.length} sections`);
+      log(`import ${page.ccliId}: chord text ${sheet.sections.length} sections${sheet.how ? ` (${sheet.how})` : ''}`);
+      if (!sheet.found) log(`chord sheet outline: ${await exec(adapter.chordSheetOutline()).catch((error) => `unavailable (${error.message})`)}`);
       if (sheet.found && song.sections.length && !song.sections.some((section) => section.chords)) {
         // Match by section label (in order); the chords stay in the default key.
         const pool = sheet.sections.map((entry) => ({ ...entry, used: false }));
