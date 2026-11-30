@@ -51,14 +51,11 @@ npm run dev
 - Web app: http://localhost:5173
 - API: http://localhost:3000
 
-The first run creates an administrator:
+On the first run there are no accounts: open the web app and it shows a one-time setup page to create the administrator (name, email, password with a strength check, church name). From the server itself no code is needed; from another computer, enter the setup code printed in the server log (also in `setup-code.txt` in the data folder). The page locks itself once the account exists.
 
-- Email: `admin@anthem.local`
-- Password: `changeme-please`
+For scripted installs, set `ANTHEM_ADMIN_EMAIL` and `ANTHEM_ADMIN_PASSWORD` before the first run to create the administrator at startup instead.
 
-Set `ANTHEM_ADMIN_EMAIL` and `ANTHEM_ADMIN_PASSWORD` before the first run to choose different credentials. **Change the password immediately in Settings.**
-
-The local `data/` directory also contains a small sample service and a short test video from the build. Delete `data/` before a real install if you want a completely clean start; the administrator will be recreated from the environment on the next server start.
+The local `data/` directory also contains a small sample service and a short test video from the build. Delete `data/` before a real install if you want a completely clean start; the next start shows the setup page again (or creates the administrator from the environment, when set).
 
 ### Presenter
 

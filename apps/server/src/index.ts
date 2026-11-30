@@ -32,6 +32,7 @@ import { syncRoutes } from './routes/sync.js';
 import { signageRoutes } from './routes/signage.js';
 import { spotifyRoutes } from './routes/spotify.js';
 import { bandRoutes } from './routes/band.js';
+import { prepareSetup, setupRoutes } from './routes/setup.js';
 import { noteApiChange } from './livesync.js';
 import { enqueueTranscode } from './media.js';
 
@@ -95,6 +96,7 @@ app.addHook('onResponse', async (request, reply) => {
 
 app.get('/api/health', async () => ({ ok: true, name: 'Anthem', version: '0.3.0' }));
 
+await app.register(setupRoutes);
 await app.register(authRoutes);
 await app.register(userRoutes);
 await app.register(songRoutes);
@@ -176,6 +178,7 @@ process.on('SIGTERM', close);
 
 try {
   await app.listen({ port: config.port, host: config.host });
+  prepareSetup();
   console.log(`[anthem] listening on ${config.publicUrl}`);
   console.log(`[anthem] data directory: ${config.dataDir}`);
 } catch (error) {

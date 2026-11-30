@@ -31,7 +31,8 @@ export const config = {
   publicUrl: env('PUBLIC_URL', `http://localhost:${port}`),
   churchName: env('CHURCH_NAME', 'Anthem Church'),
   adminEmail: env('ANTHEM_ADMIN_EMAIL', 'admin@anthem.local').toLowerCase(),
-  adminPassword: env('ANTHEM_ADMIN_PASSWORD', 'changeme-please'),
+  /** Only when set: creates the first administrator at startup. Otherwise the first visit to /setup does. */
+  adminPassword: env('ANTHEM_ADMIN_PASSWORD', ''),
   ffmpegPath: env('FFMPEG_PATH', 'ffmpeg'),
   ffprobePath: env('FFPROBE_PATH', 'ffprobe'),
   maxUploadBytes: Number(env('MAX_UPLOAD_BYTES', String(2 * 1024 * 1024 * 1024))),

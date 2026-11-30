@@ -1228,6 +1228,14 @@ input[type="color"]::-moz-color-swatch { border: none; border-radius: 5px; }
 .quick-edit-text { width: 100%; font-size: 15px; line-height: 1.4; font-family: inherit; }
 .login-remember { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .login-remember input { width: auto; }
+.setup-page { grid-template-columns: minmax(0, 560px); justify-content: center; }
+.setup-page .login-panel { overflow-y: auto; }
+.setup-page .field-label svg { vertical-align: -1px; }
+.password-meter { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+.password-meter-bar { flex: 1; height: 4px; border-radius: 99px; background: var(--border); overflow: hidden; }
+.password-meter-bar span { display: block; height: 100%; background: var(--danger, #f87171); transition: width .2s; }
+.password-meter.score-2 .password-meter-bar span { background: #fbbf24; }
+.password-meter.score-3 .password-meter-bar span, .password-meter.score-4 .password-meter-bar span { background: #4ade80; }
 
 /* ---------- Service sections (plan): Pre-Service loop, Countdown, Service, Post-Service loop ---------- */
 .section-cards { display: flex; flex-direction: column; gap: 10px; }

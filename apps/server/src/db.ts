@@ -540,14 +540,16 @@ function ensureDefaults(): void {
   }
 
   const userCount = Number((db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number }).count);
-  if (userCount === 0) {
+  // A fresh install gets its first administrator from the /setup page, unless ANTHEM_ADMIN_PASSWORD
+  // is set (scripted installs), in which case it is created here.
+  if (userCount === 0 && config.adminPassword) {
     const now = new Date().toISOString();
     db.prepare(
       'INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)',
     ).run(randomUUID(), config.adminEmail, 'Administrator', hashPassword(config.adminPassword), 'admin', now);
     console.log(`[anthem] Created first administrator: ${config.adminEmail}`);
-    if (config.adminPassword === 'changeme-please') {
-      console.warn('[anthem] The default password is in use. Change it immediately in Settings → Account.');
+    if (config.adminPassword === 'changeme-please' || config.adminPassword === 'change-this-password') {
+      console.warn('[anthem] The example password is in use. Change it immediately in Settings → Account.');
     }
   }
 }

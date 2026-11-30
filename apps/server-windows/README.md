@@ -13,7 +13,7 @@ in the background and opens Anthem in your browser.
   - Open server log
   - Quit
 - **Port:** 3000 by default. To change it, set `"port"` in `%ProgramData%\Anthem\server-settings.json` and restart the server from the tray menu. Other people on the network can open `http://<this-pc>:3000`.
-- **First sign-in:** `admin@anthem.local` / `changeme-please` (as with Docker). Change it right away in Settings → Account.
+- **First run:** the app opens the setup page (`/setup`) to create the administrator account and name the church. From another computer the page asks for a one-time setup code: tray menu → Show setup code. The page locks itself once the account exists.
 - **ffmpeg:** used for video thumbnails and transcoding. It is not bundled. Install it (for example `winget install Gyan.FFmpeg`), or set `FFMPEG_PATH` / `FFPROBE_PATH` in the system environment. Everything else works without it.
 
 ## Building the installer

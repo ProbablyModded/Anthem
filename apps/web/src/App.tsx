@@ -7,6 +7,7 @@ import { ContextMenuProvider } from '@anthem/renderer';
 import { FontFaces } from './fonts';
 import { Shell } from './components/Shell';
 import { Login } from './pages/Login';
+import { Setup } from './pages/Setup';
 import { Dashboard } from './pages/Dashboard';
 import { ServiceEditor } from './pages/ServiceEditor';
 import { Songs } from './pages/Songs';
@@ -39,6 +40,7 @@ export default function App() {
           <FontFaces />
           <Routes>
             <Route path="/login" element={<Login />} />
+            <Route path="/setup" element={<Setup />} />
             <Route path="/reset/:token" element={<ResetPassword />} />
             <Route path="/live/:token" element={<AudienceLive />} />
             <Route path="/share/:token" element={<ShareService />} />

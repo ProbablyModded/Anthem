@@ -48,6 +48,31 @@ function url() {
   return `http://localhost:${port()}`;
 }
 
+// First run: the server writes a one-time setup code here until the administrator account exists.
+const setupCodeFile = path.join(dataDir, 'setup-code.txt');
+function setupCode() {
+  try {
+    return fs.readFileSync(setupCodeFile, 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+function showSetupCode() {
+  const code = setupCode();
+  void dialog.showMessageBox({
+    type: 'info',
+    title: 'Anthem Server setup',
+    message: code ? `Setup code: ${code}` : 'Anthem is already set up.',
+    detail: code
+      ? `Open ${url()}/setup to create the administrator account. On this computer no code is needed; from another computer, enter this code on the setup page.`
+      : 'Sign in with the administrator account created during setup.',
+    buttons: code ? ['Open setup page', 'Close'] : ['OK'],
+  }).then((result) => {
+    if (code && result.response === 0) void shell.openExternal(`${url()}/setup`);
+  });
+}
+
 function log(line) {
   try {
     if (!logStream) {
@@ -118,9 +143,11 @@ async function waitUntilReady() {
       if (response.ok) {
         restarts = 0;
         setStatus('running');
-        if (openWhenReady) {
+        // Not set up yet: always open the setup page (also when started hidden at sign-in).
+        const firstRun = Boolean(setupCode());
+        if (openWhenReady || firstRun) {
           openWhenReady = false;
-          void shell.openExternal(url());
+          void shell.openExternal(firstRun ? `${url()}/setup` : url());
         }
         return;
       }
@@ -177,7 +204,8 @@ function refreshTray() {
     Menu.buildFromTemplate([
       { label: `Anthem Server: ${statusLabel()}`, enabled: false },
       { type: 'separator' },
-      { label: 'Open Anthem', enabled: status === 'running', click: () => void shell.openExternal(url()) },
+      { label: 'Open Anthem', enabled: status === 'running', click: () => void shell.openExternal(setupCode() ? `${url()}/setup` : url()) },
+      ...(setupCode() ? [{ label: 'Show setup code…', click: showSetupCode }] : []),
       child
         ? { label: 'Stop server', click: () => void stopServer() }
         : { label: 'Start server', click: () => { restarts = 0; startServer(); } },

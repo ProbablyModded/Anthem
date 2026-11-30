@@ -7,8 +7,10 @@ services:
       - "3000:3000"
     environment:
       CHURCH_NAME: "${CHURCH_NAME:-Anthem Church}"
-      ANTHEM_ADMIN_EMAIL: "${ANTHEM_ADMIN_EMAIL:-admin@anthem.local}"
-      ANTHEM_ADMIN_PASSWORD: "${ANTHEM_ADMIN_PASSWORD:-change-this-password}"
+      # Leave these unset to create the administrator on the first-run /setup page instead
+      # (the setup code is in `docker logs anthem`).
+      ANTHEM_ADMIN_EMAIL: "${ANTHEM_ADMIN_EMAIL:-}"
+      ANTHEM_ADMIN_PASSWORD: "${ANTHEM_ADMIN_PASSWORD:-}"
       PUBLIC_URL: "${PUBLIC_URL:-http://localhost:3000}"
       MAX_UPLOAD_BYTES: "${MAX_UPLOAD_BYTES:-2147483648}"
     volumes:

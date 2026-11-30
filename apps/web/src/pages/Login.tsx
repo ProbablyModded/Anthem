@@ -21,6 +21,14 @@ export function Login() {
   const [twoFactor, setTwoFactor] = useState(false);
   const [churchName, setChurchName] = useState('Anthem Church');
 
+  // A brand-new server has no accounts yet: send the first visitor to setup.
+  const [setupNeeded, setSetupNeeded] = useState(false);
+  useEffect(() => {
+    api<{ needed: boolean }>('/api/setup')
+      .then((data) => setSetupNeeded(data.needed))
+      .catch(() => undefined);
+  }, []);
+
   useEffect(() => {
     api<{ churchName: string }>('/api/public')
       .then((data) => setChurchName(data.churchName))
@@ -66,6 +74,7 @@ export function Login() {
   );
 
   if (user) return <Navigate to="/" replace />;
+  if (setupNeeded) return <Navigate to="/setup" replace />;
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
