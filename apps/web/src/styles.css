@@ -302,6 +302,9 @@ select { appearance: auto; }
 .library-row div { min-width: 0; }
 .library-row strong { display: block; color: var(--text); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .library-row span { display: block; font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.library-row .song-match { color: var(--accent); font-style: normal; }
+.library-row .song-match em { font-style: normal; color: var(--muted); }
+.song-search-count { font-size: 11px; margin: 0 0 6px; }
 .detail-panel { min-height: 420px; }
 .transpose-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0 4px; border: 1px solid var(--border-soft); background: #0e121a; border-radius: 10px; padding: 9px 11px; }
 .transpose-bar > div { display: flex; flex-direction: column; gap: 2px; }

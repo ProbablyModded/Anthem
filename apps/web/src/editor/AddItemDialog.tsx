@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Film, FileText, Loader2, Music2, Search, Sparkles, Video } from 'lucide-react';
 import type { BiblePassage, BibleTranslation, Media, Service, ServiceItem, ServiceSection, Song } from '@anthem/shared';
-import { getBuiltInStyleState, getThemes } from '@anthem/shared';
+import { getBuiltInStyleState, getThemes, searchSongs } from '@anthem/shared';
 import { api, mediaThumbUrl } from '../api';
 import { Field, Modal, Spinner, useToast } from '../components/ui';
 
@@ -61,10 +61,9 @@ export function AddItemDialog({
   }, [open, notify]);
 
   const filteredSongs = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return songs.filter(
-      (song) => !query || song.title.toLowerCase().includes(query) || song.author.toLowerCase().includes(query),
-    );
+    // Same search as the Songs page: title, author, CCLI number and lyrics, best match first.
+    if (!search.trim()) return songs;
+    return searchSongs(songs, search).map((entry) => entry.song);
   }, [songs, search]);
 
   const filteredMedia = useMemo(

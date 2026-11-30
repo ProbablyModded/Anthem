@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { config } from '../config.js';
 import type { FastifyPluginAsync } from 'fastify';
 import type { Song, SongChordChart, SongSection, SongSourceFile } from '@anthem/shared';
-import { hasSongFile, normalizeSongArrangements, paginateLyrics, refreshSongSlides, chordChartText, safePathSegment, sanitizeChordChart, sanitizeSongSource } from '@anthem/shared';
+import { searchSongs, hasSongFile, normalizeSongArrangements, paginateLyrics, refreshSongSlides, chordChartText, safePathSegment, sanitizeChordChart, sanitizeSongSource } from '@anthem/shared';
 import { db } from '../db.js';
 import { requireAuth, requireRole } from '../auth.js';
 import { toServiceItem, toSong } from '../mappers.js';
@@ -71,15 +71,18 @@ export const songRoutes: FastifyPluginAsync = async (app) => {
       const rows = db.prepare('SELECT * FROM songs WHERE ccli = ? ORDER BY created_at').all(query.ccli.trim().slice(0, 50)) as Record<string, unknown>[];
       return { songs: rows.map(toSong) };
     }
-    const search = typeof query.q === 'string' ? query.q.trim() : '';
-    const rows = search
-      ? (db
-          .prepare(
-            'SELECT * FROM songs WHERE title LIKE ? OR author LIKE ? ORDER BY title COLLATE NOCASE LIMIT 500',
-          )
-          .all(`%${search}%`, `%${search}%`) as Record<string, unknown>[])
-      : (db.prepare('SELECT * FROM songs ORDER BY title COLLATE NOCASE LIMIT 500').all() as Record<string, unknown>[]);
-    return { songs: rows.map(toSong) };
+    const search = typeof query.q === 'string' ? query.q.trim().slice(0, 200) : '';
+    if (!search) {
+      const rows = db.prepare('SELECT * FROM songs ORDER BY title COLLATE NOCASE LIMIT 2000').all() as Record<string, unknown>[];
+      return { songs: rows.map(toSong) };
+    }
+    // Title, author, CCLI number and lyrics, ranked (see packages/shared/src/songSearch.ts).
+    const all = (db.prepare('SELECT * FROM songs').all() as Record<string, unknown>[]).map(toSong);
+    const results = searchSongs(all, search).slice(0, 500);
+    return {
+      songs: results.map((entry) => entry.song),
+      matches: Object.fromEntries(results.map((entry) => [entry.song.id, entry.match])),
+    };
   });
 
   app.post('/api/songs/import/propresenter', { preHandler: requireRole('admin', 'editor') }, async (request, reply) => {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type * as React from 'react';
 import { ArrowDown, ArrowUp, GripVertical, Music2, Plus, RotateCcw, Search, Trash2, UploadCloud } from 'lucide-react';
-import type { Song, SongArrangement, SongSection } from '@anthem/shared';
+import type { Song, SongArrangement, SongMatch, SongSection } from '@anthem/shared';
 import {
   groupColor,
   groupShortLabel,
@@ -59,6 +59,8 @@ export function Songs() {
   const sectionColors = useSectionColors();
   const [songs, setSongs] = useState<Song[]>([]);
   const [search, setSearch] = useState('');
+  // While searching: how each song matched (title, author, CCLI number or a lyric line).
+  const [matches, setMatches] = useState<Record<string, SongMatch>>({});
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Song | null>(null);
   const [draft, setDraft] = useState<Song | null>(null);
@@ -95,8 +97,9 @@ export function Songs() {
   const load = async (query = '') => {
     setLoading(true);
     try {
-      const data = await api<{ songs: Song[] }>(`/api/songs${query ? `?q=${encodeURIComponent(query)}` : ''}`);
+      const data = await api<{ songs: Song[]; matches?: Record<string, SongMatch> }>(`/api/songs${query ? `?q=${encodeURIComponent(query)}` : ''}`);
       setSongs(data.songs);
+      setMatches(query.trim() ? data.matches ?? {} : {});
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Could not load songs.', 'error');
     } finally {
@@ -380,9 +383,11 @@ export function Songs() {
     });
   };
 
+  // Search results keep the server's ranking (best match first); the library is alphabetical.
+  const searching = search.trim().length > 0;
   const sortedSongs = useMemo(
-    () => [...songs].sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })),
-    [songs],
+    () => (searching ? songs : [...songs].sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))),
+    [songs, searching],
   );
 
   return (
@@ -412,13 +417,21 @@ export function Songs() {
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search songs or authors"
+              placeholder="Search title, lyrics, author or CCLI #"
+              aria-label="Search songs by title, lyrics, author or CCLI number"
             />
           </div>
+          {searching && !loading && sortedSongs.length > 0 ? (
+            <p className="muted song-search-count">{`${sortedSongs.length} song${sortedSongs.length === 1 ? '' : 's'}`}</p>
+          ) : null}
           {loading ? (
             <Spinner label="Loading songs…" />
           ) : sortedSongs.length === 0 ? (
-            <EmptyState title="No songs yet" body="Add your first song or import lyrics from your current software." />
+            searching ? (
+              <EmptyState title="No matching songs" body="Try fewer words, part of a lyric line, or the CCLI number." />
+            ) : (
+              <EmptyState title="No songs yet" body="Add your first song or import lyrics from your current software." />
+            )
           ) : (
             <div className="library-list">
               {sortedSongs.map((song) => (
@@ -432,6 +445,12 @@ export function Songs() {
                   <div>
                     <strong>{song.title}</strong>
                     <span>{song.author || 'Unknown author'}{song.songKey ? ` · Key ${song.songKey}` : ''}</span>
+                    {searching && matches[song.id]?.field === 'ccli' ? <span className="song-match">CCLI # {song.ccli}</span> : null}
+                    {searching && matches[song.id]?.snippet ? (
+                      <span className="song-match" title={matches[song.id]!.snippet}>
+                        {matches[song.id]!.section ? <em>{matches[song.id]!.section}: </em> : null}“{matches[song.id]!.snippet}”
+                      </span>
+                    ) : null}
                   </div>
                 </button>
               ))}

@@ -134,7 +134,7 @@ Still to do:
   - Tags on media items, with filtering by tag and type (image, video, audio, PDF, other).
   - Search matches name, tags and folder (every word); sorting by name, date added, type, size and length.
   - The service editor's media bank (also the presenter's Service Editor mode) filters by folder, tag and the same search.
-- [ ] Song library search: search the Songs page by title, lyrics, author and CCLI number.
+- [x] Song library search (2026-11-30): the Songs page and the service editor's Add song search title, lyrics, author and CCLI number, forgiving about case, accents and punctuation, best match first. Lyric matches show the section and line that matched.
 
 ## Milestone 4 — Presentation depth
 
