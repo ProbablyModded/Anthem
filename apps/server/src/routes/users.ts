@@ -7,7 +7,7 @@ import { hashPassword } from '../password.js';
 import { requireRole } from '../auth.js';
 import { toUser } from '../mappers.js';
 
-const roles: Role[] = ['admin', 'editor', 'viewer'];
+const roles: Role[] = ['admin', 'editor', 'viewer', 'musician'];
 
 function isRole(value: unknown): value is Role {
   return typeof value === 'string' && roles.includes(value as Role);

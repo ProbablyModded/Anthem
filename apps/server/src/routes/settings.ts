@@ -70,6 +70,7 @@ function publicSettings() {
     requireSignoff: requireSignoff(),
     defaultContentTemplates: defaultContentTemplates(),
     sectionColors: sectionColors(),
+    liveSync: settings.get('liveSync', 'true') !== 'false',
   };
 }
 
@@ -85,13 +86,15 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       defaultServiceTime?: unknown;
       requireSignoff?: unknown;
       defaultContentTemplates?: unknown;
+      liveSync?: unknown;
     };
     const hasChurchName = typeof body.churchName === 'string' && body.churchName.trim().length > 0;
     const hasThemes = body.themes !== undefined;
     const hasTime = body.defaultServiceTime !== undefined;
     const hasSignoff = body.requireSignoff !== undefined;
     const hasDefaults = body.defaultContentTemplates !== undefined;
-    if (!hasChurchName && !hasThemes && !hasTime && !hasSignoff && !hasDefaults) {
+    const hasLiveSync = typeof body.liveSync === 'boolean';
+    if (!hasChurchName && !hasThemes && !hasTime && !hasSignoff && !hasDefaults && !hasLiveSync) {
       return reply.code(400).send({ error: 'Send a setting to change.' });
     }
     if (hasTime && (typeof body.defaultServiceTime !== 'string' || !TIME_PATTERN.test(body.defaultServiceTime))) {
@@ -101,6 +104,7 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(400).send({ error: 'requireSignoff must be true or false.' });
     }
     if (hasTime) settings.set('defaultServiceTime', body.defaultServiceTime as string);
+    if (hasLiveSync) settings.set('liveSync', body.liveSync ? 'true' : 'false');
     if (hasSignoff) settings.set('requireSignoff', body.requireSignoff ? 'true' : 'false');
     if (hasDefaults) {
       settings.set('defaultContentTemplates', JSON.stringify(sanitizeDefaultContentTemplates(body.defaultContentTemplates)));

@@ -21,6 +21,7 @@ import { TabletStage } from './pages/TabletStage';
 import { ResetPassword } from './pages/ResetPassword';
 import { AudienceLive } from './pages/AudienceLive';
 import { SignageStudio } from './pages/SignageStudio';
+import { Band } from './pages/band/Band';
 
 function AdminOnly({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
@@ -51,6 +52,7 @@ export default function App() {
             />
             <Route path="/signage/:token" element={<Signage />} />
             <Route path="/stage" element={<RequireAuth><TabletStage /></RequireAuth>} />
+            <Route path="/band" element={<RequireAuth><Band /></RequireAuth>} />
             <Route
               path="/"
               element={

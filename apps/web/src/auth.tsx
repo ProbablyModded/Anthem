@@ -71,5 +71,9 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     );
   }
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  // Musicians use the band tablet view (and the stage view); the planning pages are for the team.
+  if (user.role === 'musician' && location.pathname !== '/band' && location.pathname !== '/stage') {
+    return <Navigate to="/band" replace />;
+  }
   return <>{children}</>;
 }

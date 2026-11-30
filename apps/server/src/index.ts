@@ -31,6 +31,8 @@ import { podcastRoutes } from './routes/podcast.js';
 import { syncRoutes } from './routes/sync.js';
 import { signageRoutes } from './routes/signage.js';
 import { spotifyRoutes } from './routes/spotify.js';
+import { bandRoutes } from './routes/band.js';
+import { noteApiChange } from './livesync.js';
 import { enqueueTranscode } from './media.js';
 
 const app = Fastify({
@@ -68,6 +70,12 @@ app.addHook('onRequest', async (request, reply) => {
 app.addHook('onResponse', async (request, reply) => {
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) return;
   if (!request.url.startsWith('/api/') || request.url.startsWith('/api/admin/audit') || reply.statusCode >= 400) return;
+  try {
+    // Realtime: tell every client what changed, and publish service changes (live sync).
+    noteApiChange(request.method, request.url, request.user ? { id: request.user.id, name: request.user.name } : null);
+  } catch (error) {
+    request.log.warn({ err: error }, 'change feed');
+  }
   try {
     db.prepare(
       'INSERT INTO audit_log (id, user_id, user_name, method, path, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -107,6 +115,7 @@ await app.register(podcastRoutes);
 await app.register(syncRoutes);
 await app.register(signageRoutes);
 await app.register(spotifyRoutes);
+await app.register(bandRoutes);
 
 // If the process stopped mid-transcode, queue those files again instead of
 // leaving them stuck in "processing" forever.

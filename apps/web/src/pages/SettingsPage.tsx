@@ -16,6 +16,7 @@ export function SettingsPage() {
   const [churchName, setChurchName] = useState('');
   const [defaultServiceTime, setDefaultServiceTime] = useState('10:30');
   const [requireSignoff, setRequireSignoff] = useState(false);
+  const [liveSync, setLiveSync] = useState(true);
   const [savingServiceDefaults, setSavingServiceDefaults] = useState(false);
   const [themes, setThemes] = useState<ThemeOverrides>({});
   const [loading, setLoading] = useState(true);
@@ -105,11 +106,12 @@ export function SettingsPage() {
   const isAdmin = user?.role === 'admin';
 
   useEffect(() => {
-    api<{ settings: { churchName: string; themes?: ThemeOverrides; defaultServiceTime?: string; requireSignoff?: boolean } }>('/api/settings')
+    api<{ settings: { churchName: string; themes?: ThemeOverrides; defaultServiceTime?: string; requireSignoff?: boolean; liveSync?: boolean } }>('/api/settings')
       .then((data) => {
         setChurchName(data.settings.churchName);
         setDefaultServiceTime(data.settings.defaultServiceTime || '10:30');
         setRequireSignoff(Boolean(data.settings.requireSignoff));
+        setLiveSync(data.settings.liveSync !== false);
         setThemes(data.settings.themes ?? {});
         setThemeOverrides(data.settings.themes ?? {});
       })
@@ -344,7 +346,7 @@ export function SettingsPage() {
     event.preventDefault();
     setSavingServiceDefaults(true);
     try {
-      await api('/api/settings', { method: 'PUT', body: { defaultServiceTime, requireSignoff } });
+      await api('/api/settings', { method: 'PUT', body: { defaultServiceTime, requireSignoff, liveSync } });
       notify('Service settings saved.', 'success');
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Could not save service settings.', 'error');
@@ -746,6 +748,17 @@ export function SettingsPage() {
                 onChange={(event) => setRequireSignoff(event.target.checked)}
                 disabled={!isAdmin}
               />
+            </label>
+            <label className="toggle-row" title="When on, every saved change is published to presenters and band tablets automatically.">
+              <span>
+                Live sync (no Publish step)
+                <small className="muted" style={{ display: 'block' }}>
+                  When on, changes from the editor, the presenter and band tablets go out to every presenter and tablet a
+                  moment after they are saved. A presenter that is live holds the update until it goes off air (or you
+                  press Apply now). With sign-off required, changes still wait for approval.
+                </small>
+              </span>
+              <input type="checkbox" checked={liveSync} onChange={(event) => setLiveSync(event.target.checked)} disabled={!isAdmin} />
             </label>
             {isAdmin ? (
               <button type="submit" className="button primary align-self-start" disabled={savingServiceDefaults}>

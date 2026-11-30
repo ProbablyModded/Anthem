@@ -133,3 +133,69 @@ export async function uploadAudio(
   if (!payload) throw new ApiError('The server returned an empty upload response.', 500);
   return payload;
 }
+
+export interface ServerChange {
+  type: string;
+  id?: string;
+  version?: number;
+  auto?: boolean;
+}
+
+/**
+ * Listens to the server's change feed (/api/events) so published changes, band key requests and
+ * song edits arrive at once instead of on the next 5-second poll. Reconnects on its own; the
+ * 5-second poll stays as the fallback.
+ */
+export function watchServerChanges(serverUrl: string, token: string, onChange: (change: ServerChange) => void): () => void {
+  let stopped = false;
+  let controller: AbortController | null = null;
+  let delay = 1000;
+  const run = async () => {
+    while (!stopped) {
+      controller = new AbortController();
+      try {
+        const response = await fetch(`${normalizeServer(serverUrl)}/api/events`, {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' },
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!response.ok || !response.body) throw new Error(`events ${response.status}`);
+        delay = 1000;
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let index: number;
+          while ((index = buffer.indexOf('\n\n')) >= 0) {
+            const frame = buffer.slice(0, index);
+            buffer = buffer.slice(index + 2);
+            const data = frame
+              .split('\n')
+              .filter((line) => line.startsWith('data:'))
+              .map((line) => line.slice(5).trim())
+              .join('\n');
+            if (!data) continue;
+            try {
+              onChange(JSON.parse(data) as ServerChange);
+            } catch {
+              // Ignore a malformed frame.
+            }
+          }
+        }
+      } catch {
+        // Offline or the server restarted: retry below.
+      }
+      if (stopped) break;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      delay = Math.min(30000, delay * 2);
+    }
+  };
+  void run();
+  return () => {
+    stopped = true;
+    controller?.abort();
+  };
+}

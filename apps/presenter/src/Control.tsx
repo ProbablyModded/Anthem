@@ -79,7 +79,7 @@ import {
   sameScreenSetup,
   saveScreenSetup,
 } from '@anthem/shared';
-import type { SavedScreenSetup, ScreenAspect, ScreenFit, ScreenSetupIds, ThemeOverrides } from '@anthem/shared';
+import type { BandKeyRequest, SavedScreenSetup, ScreenAspect, ScreenFit, ScreenSetupIds, ThemeOverrides } from '@anthem/shared';
 import { SlideView, rememberBackground, type BackgroundChoice } from '@anthem/renderer';
 import QRCode from 'qrcode';
 import { formatDate } from './format';
@@ -88,7 +88,7 @@ import { AudiencePanel } from './AudiencePanel';
 import { ScreensPanel, numberDisplays, roleLabel } from './ScreensPanel';
 import { SongSelectPanel } from './SongSelectPanel';
 import { FontFaceStyles } from './FontFaceStyles';
-import { ApiError, getMe, getServices, login, normalizeServer, serverRequest, spotifyNowPlaying, spotifySectionResume, spotifySectionStart, spotifySectionStop, uploadAudio } from './api';
+import { ApiError, getMe, getServices, login, normalizeServer, serverRequest, spotifyNowPlaying, spotifySectionResume, spotifySectionStart, spotifySectionStop, uploadAudio, watchServerChanges } from './api';
 import { ArrangementPanel } from './ArrangementPanel';
 import type { CachedSummary, OscConfig, OutputProfile, PendingRecording, RemoteCommand, SyncProgress } from './global';
 
@@ -344,6 +344,9 @@ export function Control() {
   const [online, setOnline] = useState(false);
   const [autoStatus, setAutoStatus] = useState<'starting' | 'syncing' | 'watching' | 'offline'>('starting');
   const [pendingUpdate, setPendingUpdate] = useState<CachedService | null>(null);
+  const pollNowRef = useRef<(() => void) | null>(null);
+  /** Keys the band asked for on their tablets (fetched here through SongSelect). */
+  const [keyRequests, setKeyRequests] = useState<BandKeyRequest[]>([]);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const errorTimer = useRef<number | null>(null);
   const spotifyActiveRef = useRef(false);
@@ -643,9 +646,35 @@ export function Control() {
       }
     };
     const timer = window.setInterval(() => void poll(), 5000);
+    pollNowRef.current = () => void poll();
     return () => {
       cancelled = true;
+      pollNowRef.current = null;
       window.clearInterval(timer);
+    };
+  }, [user, token, serverUrl]);
+
+  // Live sync: the server's change feed says the moment a change is published (from the web
+  // editor or a band tablet), so it downloads at once instead of on the next poll.
+  useEffect(() => {
+    if (!user || !token) return;
+    const loadKeyRequests = () => {
+      serverRequest<{ requests: BandKeyRequest[] }>(serverUrl, '/api/band/key-requests', token)
+        .then((data) => setKeyRequests(data.requests))
+        .catch(() => undefined);
+    };
+    loadKeyRequests();
+    let timer: number | null = null;
+    const stop = watchServerChanges(serverUrl, token, (change) => {
+      if (change.type === 'key-requests' || change.type === 'hello') loadKeyRequests();
+      if (change.type === 'published' || change.type === 'services' || change.type === 'service-deleted') {
+        if (timer) window.clearTimeout(timer);
+        timer = window.setTimeout(() => pollNowRef.current?.(), 150);
+      }
+    });
+    return () => {
+      stop();
+      if (timer) window.clearTimeout(timer);
     };
   }, [user, token, serverUrl]);
 
@@ -3216,6 +3245,39 @@ export function Control() {
                   </div>
                   <button type="button" className="p-button small" onClick={applyPendingUpdate}>
                     Apply now
+                  </button>
+                </div>
+              ) : null}
+              {keyRequests.length > 0 && window.anthemSongSelect ? (
+                <div className="update-banner">
+                  <div>
+                    <Music2 size={16} />
+                    <strong>
+                      The band asked for {keyRequests[0]!.songTitle} in {keyRequests[0]!.key}
+                      {keyRequests.length > 1 ? ` (+${keyRequests.length - 1} more)` : ''}.
+                    </strong>
+                    <span>Get it from SongSelect and it appears on their tablets.</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="p-button small"
+                    onClick={() => {
+                      setSongSelectFocus({ songId: keyRequests[0]!.songId, at: Date.now() });
+                      setSongSelectOpen(true);
+                    }}
+                  >
+                    Get {keyRequests[0]!.key}
+                  </button>
+                  <button
+                    type="button"
+                    className="p-button small ghost"
+                    onClick={() => {
+                      const request = keyRequests[0]!;
+                      setKeyRequests((current) => current.filter((entry) => entry.id !== request.id));
+                      void serverRequest(serverUrl, `/api/band/key-requests/${encodeURIComponent(request.id)}`, token, { method: 'DELETE' }).catch(() => undefined);
+                    }}
+                  >
+                    Dismiss
                   </button>
                 </div>
               ) : null}

@@ -39,6 +39,7 @@ import { toComment, toCustomFont, toMedia, toService, toServiceItem, toSnapshot,
 import { notifyMentions } from '../notify.js';
 import { emitWebhook } from '../webhooks.js';
 import { broadcastItemUpdate, broadcastServiceUpdate } from './presence.js';
+import { emitChange } from '../realtime.js';
 import { defaultContentTemplates, defaultServiceTime, requireSignoff } from './settings.js';
 
 const itemTypes: ServiceItemType[] = ['song', 'scripture', 'media', 'slides', 'note'];
@@ -72,7 +73,7 @@ function bumpService(id: string): void {
   );
 }
 
-function itemsFor(id: string): ServiceItem[] {
+export function itemsFor(id: string): ServiceItem[] {
   const rows = db.prepare('SELECT * FROM service_items WHERE service_id = ? ORDER BY position ASC').all(id) as Record<
     string,
     unknown
@@ -192,6 +193,116 @@ function shareToken(serviceId: string): string | null {
     | { token: string }
     | undefined;
   return row?.token ?? null;
+}
+
+/**
+ * Publishes a service's current draft as a new snapshot (what presenters download). Used by the
+ * Publish button and by live sync, which publishes changes automatically (see livesync.ts).
+ */
+export function publishService(
+  id: string,
+  userId: string,
+): { status: number; body: unknown; reason?: 'signoff' | 'media'; version?: number } {
+  const service = serviceById(id);
+  if (!service) return { status: 404, body: { error: 'Service not found.' } };
+  const items = itemsFor(id);
+  if (items.length === 0) return { status: 400, body: { error: 'Add at least one item before publishing.' } };
+
+  // "Require sign-off for changes": someone must have signed off since the latest change.
+  if (requireSignoff()) {
+    const fresh = db
+      .prepare('SELECT COUNT(*) AS count FROM service_approvals WHERE service_id = ? AND created_at >= ?')
+      .get(id, service.updatedAt) as { count: number };
+    if (Number(fresh.count) === 0) {
+      return { status: 409, body: { error: 'This service needs a sign-off after its latest changes before it can be published.' }, reason: 'signoff' };
+    }
+  }
+
+  const mediaIds = collectServiceMediaIds(items);
+  // The countdown video lives in the service's section settings, not on a slide.
+  const countdownMedia = serviceSectionsFor(service, items).countdown;
+  if (countdownMedia.enabled && countdownMedia.mediaId && !mediaIds.includes(countdownMedia.mediaId)) mediaIds.push(countdownMedia.mediaId);
+  const media: Media[] = [];
+  const notReady: string[] = [];
+  for (const mediaId of mediaIds) {
+    // Built-in backgrounds ship with the web app and the presenter; they are not library media.
+    if (isBuiltInBackgroundId(mediaId)) continue;
+    const item = getMedia(mediaId);
+    if (!item) {
+      notReady.push('A media file referenced by this service is missing.');
+      continue;
+    }
+    if (item.status !== 'ready') notReady.push(`${item.originalName} is still ${item.status}.`);
+    media.push(item);
+  }
+  if (notReady.length > 0) return { status: 409, body: { error: notReady.join(' ') }, reason: 'media' };
+
+  const now = new Date().toISOString();
+  const fontRows = db.prepare('SELECT * FROM fonts ORDER BY name COLLATE NOCASE ASC').all() as Record<string, unknown>[];
+  const payload: SnapshotPayload = {
+    service: { ...service, status: 'ready', publishedVersion: service.version, updatedAt: now },
+    items,
+    media,
+    fonts: fontRows.map(toCustomFont),
+    churchName: settings.get('churchName', 'Anthem Church'),
+    createdAt: now,
+  };
+  const snapshotId = randomUUID();
+  transaction(() => {
+    db.prepare(
+      'INSERT INTO snapshots (id, service_id, version, created_by, created_at, payload) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(snapshotId, id, service.version, userId, now, JSON.stringify(payload));
+    db.prepare("UPDATE services SET published_version = ?, status = 'ready', updated_at = ? WHERE id = ?").run(
+      service.version,
+      now,
+      id,
+    );
+
+    // CCLI usage is recorded at publish time so the church can report the
+    // songs it actually presented, even if the service is edited later.
+    const usage = db.prepare(
+      `INSERT INTO song_usage (id, service_id, service_date, service_title, song_id, title, author, ccli, used_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(service_id, song_id) DO UPDATE SET
+         service_date = excluded.service_date,
+         service_title = excluded.service_title,
+         title = excluded.title,
+         author = excluded.author,
+         ccli = excluded.ccli,
+         used_at = excluded.used_at`,
+    );
+    const seen = new Set<string>();
+    for (const item of items) {
+      if (item.type !== 'song' || !item.sourceId || seen.has(item.sourceId)) continue;
+      seen.add(item.sourceId);
+      const songRow = db.prepare('SELECT * FROM songs WHERE id = ?').get(item.sourceId) as
+        | Record<string, unknown>
+        | undefined;
+      if (!songRow) continue;
+      const song = toSong(songRow);
+      usage.run(
+        randomUUID(),
+        id,
+        service.serviceDate,
+        service.title,
+        song.id,
+        song.title,
+        song.author,
+        song.ccli,
+        now,
+      );
+    }
+  });
+
+  const row = db.prepare('SELECT * FROM snapshots WHERE id = ?').get(snapshotId) as Record<string, unknown>;
+  const snapshotResult = toSnapshot(row);
+  emitWebhook('service.published', {
+    serviceId: id,
+    title: service.title,
+    version: service.version,
+    serviceDate: service.serviceDate,
+  });
+  return { status: 200, body: { snapshot: snapshotResult, service: serviceById(id) }, version: service.version };
 }
 
 export const serviceRoutes: FastifyPluginAsync = async (app) => {
@@ -1061,7 +1172,8 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
     return { ok: true, service: serviceById(id) };
   });
 
-  app.put('/api/services/:id/items/order', { preHandler: requireRole('admin', 'editor') }, async (request, reply) => {
+  // Musicians reorder the setlist from the band tablets too.
+  app.put('/api/services/:id/items/order', { preHandler: requireRole('admin', 'editor', 'musician') }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const body = (request.body ?? {}) as { ids?: unknown; sections?: unknown };
     if (!Array.isArray(body.ids) || body.ids.some((value) => typeof value !== 'string')) {
@@ -1091,6 +1203,7 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
       }
     });
     bumpService(id);
+    emitChange({ type: 'service-order', id, ids, actorId: request.user!.id, actorName: request.user!.name });
     return { items: itemsFor(id), service: serviceById(id) };
   });
 
@@ -1159,108 +1272,9 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
 
   app.post('/api/services/:id/publish', { preHandler: requireRole('admin', 'editor') }, async (request, reply) => {
     const { id } = request.params as { id: string };
-    const service = serviceById(id);
-    if (!service) return reply.code(404).send({ error: 'Service not found.' });
-    const items = itemsFor(id);
-    if (items.length === 0) return reply.code(400).send({ error: 'Add at least one item before publishing.' });
-
-    // "Require sign-off for changes": someone must have signed off since the latest change.
-    if (requireSignoff()) {
-      const fresh = db
-        .prepare('SELECT COUNT(*) AS count FROM service_approvals WHERE service_id = ? AND created_at >= ?')
-        .get(id, service.updatedAt) as { count: number };
-      if (Number(fresh.count) === 0) {
-        return reply
-          .code(409)
-          .send({ error: 'This service needs a sign-off after its latest changes before it can be published.' });
-      }
-    }
-
-    const mediaIds = collectServiceMediaIds(items);
-    // The countdown video lives in the service's section settings, not on a slide.
-    const countdownMedia = serviceSectionsFor(service, items).countdown;
-    if (countdownMedia.enabled && countdownMedia.mediaId && !mediaIds.includes(countdownMedia.mediaId)) mediaIds.push(countdownMedia.mediaId);
-    const media: Media[] = [];
-    const notReady: string[] = [];
-    for (const mediaId of mediaIds) {
-      // Built-in backgrounds ship with the web app and the presenter; they are not library media.
-      if (isBuiltInBackgroundId(mediaId)) continue;
-      const item = getMedia(mediaId);
-      if (!item) {
-        notReady.push('A media file referenced by this service is missing.');
-        continue;
-      }
-      if (item.status !== 'ready') notReady.push(`${item.originalName} is still ${item.status}.`);
-      media.push(item);
-    }
-    if (notReady.length > 0) return reply.code(409).send({ error: notReady.join(' ') });
-
-    const now = new Date().toISOString();
-    const fontRows = db.prepare('SELECT * FROM fonts ORDER BY name COLLATE NOCASE ASC').all() as Record<string, unknown>[];
-    const payload: SnapshotPayload = {
-      service: { ...service, status: 'ready', publishedVersion: service.version, updatedAt: now },
-      items,
-      media,
-      fonts: fontRows.map(toCustomFont),
-      churchName: settings.get('churchName', 'Anthem Church'),
-      createdAt: now,
-    };
-    const snapshotId = randomUUID();
-    transaction(() => {
-      db.prepare(
-        'INSERT INTO snapshots (id, service_id, version, created_by, created_at, payload) VALUES (?, ?, ?, ?, ?, ?)',
-      ).run(snapshotId, id, service.version, request.user!.id, now, JSON.stringify(payload));
-      db.prepare("UPDATE services SET published_version = ?, status = 'ready', updated_at = ? WHERE id = ?").run(
-        service.version,
-        now,
-        id,
-      );
-
-      // CCLI usage is recorded at publish time so the church can report the
-      // songs it actually presented, even if the service is edited later.
-      const usage = db.prepare(
-        `INSERT INTO song_usage (id, service_id, service_date, service_title, song_id, title, author, ccli, used_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(service_id, song_id) DO UPDATE SET
-           service_date = excluded.service_date,
-           service_title = excluded.service_title,
-           title = excluded.title,
-           author = excluded.author,
-           ccli = excluded.ccli,
-           used_at = excluded.used_at`,
-      );
-      const seen = new Set<string>();
-      for (const item of items) {
-        if (item.type !== 'song' || !item.sourceId || seen.has(item.sourceId)) continue;
-        seen.add(item.sourceId);
-        const songRow = db.prepare('SELECT * FROM songs WHERE id = ?').get(item.sourceId) as
-          | Record<string, unknown>
-          | undefined;
-        if (!songRow) continue;
-        const song = toSong(songRow);
-        usage.run(
-          randomUUID(),
-          id,
-          service.serviceDate,
-          service.title,
-          song.id,
-          song.title,
-          song.author,
-          song.ccli,
-          now,
-        );
-      }
-    });
-
-    const row = db.prepare('SELECT * FROM snapshots WHERE id = ?').get(snapshotId) as Record<string, unknown>;
-    const snapshotResult = toSnapshot(row);
-    emitWebhook('service.published', {
-      serviceId: id,
-      title: service.title,
-      version: service.version,
-      serviceDate: service.serviceDate,
-    });
-    return { snapshot: snapshotResult, service: serviceById(id) };
+    const result = publishService(id, request.user!.id);
+    if (result.status === 200 && result.version !== undefined) emitChange({ type: 'published', id, version: result.version, auto: false });
+    return reply.code(result.status).send(result.body);
   });
 
   app.get('/api/services/:id/snapshot', { preHandler: requireAuth }, async (request, reply) => {

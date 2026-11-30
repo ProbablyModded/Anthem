@@ -489,6 +489,40 @@ function migrate(): void {
 
 migrate();
 
+/**
+ * Lets users have the `musician` role (worship-team tablets). The users table's CHECK constraint
+ * predates the role, and SQLite can't alter a CHECK, so the table is rebuilt once with every column
+ * kept. Keyed on the stored table SQL rather than user_version, so it runs once on any install.
+ */
+function allowMusicianRole(): void {
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get() as { sql?: string } | undefined;
+  const sql = row?.sql ?? '';
+  if (!sql || sql.includes("'musician'")) return;
+  const rebuilt = sql
+    .replace(/CHECK\s*\(\s*role\s+IN\s*\(([^)]*)\)\s*\)/i, (_match, list: string) => `CHECK (role IN (${list.trim()}, 'musician'))`)
+    .replace(/^CREATE TABLE\s+("?users"?|IF NOT EXISTS\s+"?users"?)/i, 'CREATE TABLE users_rebuild');
+  if (!rebuilt.includes("'musician'") || !rebuilt.startsWith('CREATE TABLE users_rebuild')) return;
+  // Foreign keys must be off (outside the transaction) so dropping the old table cascades nothing.
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(rebuilt);
+      db.exec('INSERT INTO users_rebuild SELECT * FROM users');
+      db.exec('DROP TABLE users');
+      db.exec('ALTER TABLE users_rebuild RENAME TO users');
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+}
+
+allowMusicianRole();
+
 function getSetting(key: string, fallback: string): string {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
   return row?.value ?? fallback;

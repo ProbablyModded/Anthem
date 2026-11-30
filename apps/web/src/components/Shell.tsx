@@ -13,6 +13,7 @@ import {
   Music2,
   Settings,
   Users,
+  Guitar,
 } from 'lucide-react';
 import { setThemeOverrides } from '@anthem/shared';
 import type { ThemeOverrides } from '@anthem/shared';
@@ -111,6 +112,10 @@ export function Shell({ children }: { children: ReactNode }) {
           <NavLink to="/stage" className={() => 'nav-item'}>
             <MonitorPlay size={18} />
             <span>Stage</span>
+          </NavLink>
+          <NavLink to="/band" className={() => 'nav-item'}>
+            <Guitar size={18} />
+            <span>Band</span>
           </NavLink>
           {user?.role === 'admin' ? (
             <NavLink to="/users" className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}>

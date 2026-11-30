@@ -7,7 +7,7 @@ import { PageHeader } from '../components/Shell';
 import { Field, Modal, Spinner, useToast } from '../components/ui';
 import { useAuth } from '../auth';
 
-const roles: Role[] = ['admin', 'editor', 'viewer'];
+const roles: Role[] = ['admin', 'editor', 'viewer', 'musician'];
 
 export function Users() {
   const { user: me } = useAuth();
@@ -178,7 +178,7 @@ export function Users() {
         <UserCog size={18} />
         <div>
           <strong>Roles</strong>
-          <span>Admins manage people and settings. Editors plan services and design slides. Viewers can review and comment.</span>
+          <span>Admins manage people and settings. Editors plan services and design slides. Viewers can review and comment. Musicians sign in on worship-platform tablets (<code>/band</code>): they see the setlist, chord charts and PDFs, and can change song order, arrangements and charts.</span>
         </div>
       </div>
 

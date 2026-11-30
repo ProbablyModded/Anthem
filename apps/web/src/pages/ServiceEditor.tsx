@@ -608,6 +608,29 @@ export function ServiceEditor() {
     return () => source.close();
   }, [id, user?.id]);
 
+  // Setlist order changed elsewhere (a band tablet or another editor): follow it here too.
+  useEffect(() => {
+    if (!id || !user) return;
+    const feed = new EventSource('/api/events');
+    feed.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data) as { type?: string; id?: string; ids?: string[]; actorId?: string; actorName?: string };
+        if (data.type !== 'service-order' || data.id !== id || data.actorId === user.id || !Array.isArray(data.ids)) return;
+        const rank = new Map(data.ids.map((itemId, index) => [itemId, index]));
+        setItems((current) =>
+          current
+            .slice()
+            .sort((a, b) => (rank.get(a.id) ?? 9999) - (rank.get(b.id) ?? 9999))
+            .map((entry) => ({ ...entry, position: rank.get(entry.id) ?? entry.position })),
+        );
+        notify(`${data.actorName ?? 'Someone'} changed the order of the service.`, 'info');
+      } catch {
+        // Ignore malformed frames.
+      }
+    };
+    return () => feed.close();
+  }, [id, user?.id]);
+
   useEffect(() => {
     setMultiSelection([]);
   }, [currentSlide?.id]);

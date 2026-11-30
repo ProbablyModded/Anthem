@@ -1,0 +1,191 @@
+/* Band tablets (/band): big touch targets, dark stage-friendly colors from the app palette. */
+.band-page {
+  --band-font: 20px;
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.band-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+  flex-wrap: wrap;
+}
+.band-spacer { flex: 1; }
+.band-icon,
+.band-user,
+.band-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.band-icon { padding: 0; width: 42px; justify-content: center; }
+.band-chip.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.band-chip.primary { background: var(--accent); border-color: var(--accent); color: #20150b; }
+.band-chip:disabled { opacity: 0.55; cursor: default; }
+.band-service,
+.band-keypick select {
+  min-height: 42px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  padding: 0 10px;
+  max-width: 340px;
+}
+.band-sync { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.band-sync.on { color: #7fd6a1; }
+.band-live { display: inline-flex; align-items: center; gap: 5px; color: #ff6b6b; font-weight: 600; font-size: 13px; }
+.band-toggle { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; color: var(--muted); }
+.band-toggle input { width: 20px; height: 20px; accent-color: var(--accent); }
+.band-hint { color: var(--muted); font-size: 13px; }
+.band-empty { color: var(--muted); padding: 24px; text-align: center; }
+
+.band-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(220px, 300px) 1fr; }
+.band-body.no-setlist { grid-template-columns: 1fr; }
+.band-setlist { border-right: 1px solid var(--border); overflow-y: auto; background: var(--panel); }
+.band-setlist-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px 8px; }
+.band-items { list-style: none; margin: 0; padding: 0 8px 16px; display: flex; flex-direction: column; gap: 4px; }
+.band-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  position: relative;
+}
+.band-item.other { min-height: 38px; color: var(--muted); font-size: 13px; }
+.band-item.song { background: var(--panel-2); font-size: 16px; }
+.band-item.selected { border-color: var(--accent); background: var(--accent-soft); }
+.band-item.live { box-shadow: inset 4px 0 0 #ff6b6b; }
+.band-item.dragging { opacity: 0.45; }
+.band-item.drop-before::before,
+.band-item.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.band-item.drop-before::before { top: -4px; }
+.band-item.drop-after::after { bottom: -4px; }
+.band-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.band-key { font-weight: 700; color: var(--accent); font-size: 14px; }
+.band-live-dot { color: #ff6b6b; }
+.band-grip { display: inline-flex; padding: 8px 4px; margin: -8px 0 -8px -6px; color: var(--muted); touch-action: none; cursor: grab; }
+
+.band-main { overflow-y: auto; padding: 16px 22px 48px; min-width: 0; }
+.band-song-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.band-song-title { flex: 1; min-width: 200px; }
+.band-song-title h1 { font-size: 26px; margin: 0; }
+.band-song-title span { color: var(--muted); font-size: 14px; }
+.band-keypick { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); }
+.band-keypick select { font-weight: 700; font-size: 17px; }
+.band-tabs { display: inline-flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--border); }
+.band-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.band-tabs button.active { background: var(--panel-3); color: var(--text); }
+.band-flow { display: flex; flex-wrap: wrap; gap: 5px; margin: 12px 0 6px; }
+.band-flow-chip {
+  min-width: 30px;
+  text-align: center;
+  padding: 3px 8px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #111;
+  background: var(--group-color, #9aa3b5);
+}
+.band-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0 14px; }
+
+.band-chart { font-size: var(--band-font); -webkit-user-select: text; user-select: text; }
+.band-chart-section { margin: 0 0 1.2em; break-inside: avoid; }
+.band-chart-section h2 {
+  font-size: 0.8em;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin: 0 0 0.35em;
+  padding-left: 8px;
+  border-left: 4px solid var(--group-color, var(--accent));
+  color: var(--muted);
+}
+.band-line { margin-bottom: 0.15em; }
+.band-line pre {
+  margin: 0;
+  font-family: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+  font-size: 1em;
+  line-height: 1.3;
+  white-space: pre;
+  overflow-x: auto;
+}
+.band-chords { color: var(--accent); font-weight: 700; }
+.band-lyrics { color: var(--text); }
+@media (min-width: 1100px) {
+  .band-chart { column-count: 2; column-gap: 40px; }
+}
+
+.band-editor textarea {
+  width: 100%;
+  min-height: 60vh;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-family: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+  font-size: 16px;
+  line-height: 1.35;
+  padding: 12px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.band-editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+
+.band-pdf-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.band-pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.band-pdf-page { background: #fff; border-radius: 4px; max-width: 100%; }
+
+.band-arrangement .group-chip { min-height: 40px; font-size: 15px; }
+.band-note h1 { font-size: 24px; }
+.band-note p { font-size: var(--band-font); white-space: pre-wrap; }
+
+@media (max-width: 760px) {
+  .band-body { grid-template-columns: 1fr; }
+  .band-setlist { max-height: 34vh; border-right: 0; border-bottom: 1px solid var(--border); }
+  .band-main { padding: 12px 14px 40px; }
+}

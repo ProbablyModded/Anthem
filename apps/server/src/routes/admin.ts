@@ -6,7 +6,7 @@ import { config } from '../config.js';
 import { db } from '../db.js';
 import { requireAuth, requireRole } from '../auth.js';
 
-const roles: Role[] = ['admin', 'editor', 'viewer'];
+const roles: Role[] = ['admin', 'editor', 'viewer', 'musician'];
 
 function fileSize(path: string): number {
   try {

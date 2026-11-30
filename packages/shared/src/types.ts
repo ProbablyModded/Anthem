@@ -1,4 +1,5 @@
-export type Role = 'admin' | 'editor' | 'viewer';
+/** `musician`: worship-team tablets (/band). Reads services and songs; can change song order, arrangements and charts. */
+export type Role = 'admin' | 'editor' | 'viewer' | 'musician';
 
 export interface User {
   id: string;

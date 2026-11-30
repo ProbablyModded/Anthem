@@ -13,6 +13,7 @@
     "@anthem/renderer": "0.1.0",
     "@anthem/shared": "0.1.0",
     "lucide-react": "^1.75.0",
+    "pdfjs-dist": "^6.4.299",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.6",
