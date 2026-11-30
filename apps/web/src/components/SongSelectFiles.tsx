@@ -18,11 +18,12 @@ declare global {
 
 const fileUrl = (song: Song, file: SongSourceFile) => `/api/songs/${encodeURIComponent(song.id)}/files/${encodeURIComponent(file.id)}`;
 
-/** A song's SongSelect details and imported files (lyrics file, chord and lead sheet PDFs by key). */
+/** A song's SongSelect details and imported files (lyrics file, chord and lead sheet PDFs and text chord charts by key). */
 export function SongSelectFiles({ song, canEdit, onGetAnotherKey }: { song: Song; canEdit: boolean; onGetAnotherKey: () => void }) {
   const source = song.source;
   if (!source) return null;
-  const byResource = (resource: SongSourceFile['resource']) => source.files.filter((file) => file.resource === resource);
+  const byResource = (resource: SongSourceFile['resource'], format: SongSourceFile['format'] = '') =>
+    source.files.filter((file) => file.resource === resource && (file.format || '') === format);
   const order = (files: SongSourceFile[]) =>
     [...files].sort((a, b) => {
       const ai = source.keys.indexOf(a.key);
@@ -62,6 +63,7 @@ export function SongSelectFiles({ song, canEdit, onGetAnotherKey }: { song: Song
       </div>
       {source.attribution ? <p className="songselect-attribution">{source.attribution}</p> : null}
       {group('Chord sheets', byResource('chords'))}
+      {group('Chord charts (text)', byResource('chords', 'text'))}
       {group('Lead sheets', byResource('lead'))}
       {group('Lyrics file', byResource('lyrics'))}
       {source.songUrl ? (

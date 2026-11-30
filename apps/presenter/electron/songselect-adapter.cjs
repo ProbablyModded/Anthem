@@ -248,7 +248,7 @@ function readLyricsScript(S) {
  */
 function readChordSheetScript(S) {
   const container = __one(S.chordSheet);
-  if (!container) return { found: false, sections: [] };
+  if (!container) return { found: false, sections: [], chart: [] };
   const CHORD = /^[([]*[A-G](#|b|♯|♭)?(m|maj|min|dim|aug|sus|add|M|\+|°|ø|\d|\(|\)|b|#|♭|♯|\/[A-G](#|b|♯|♭)?)*[)\]]*$/;
   const isChordLine = (line) => {
     const tokens = line.trim().split(/\s+/).filter(Boolean);
@@ -256,13 +256,16 @@ function readChordSheetScript(S) {
     return tokens.filter((token) => CHORD.test(token) || /^[|%x\-–.:]+$/.test(token)).length / tokens.length >= 0.75 && tokens.some((token) => CHORD.test(token));
   };
   const LABEL = /^(verse|chorus|pre-?chorus|bridge|tag|intro|outro|ending|interlude|instrumental|refrain|coda|vamp|turnaround|misc(ellaneous)?|channel|breakdown|hook|post-?chorus)( \d+[a-z]?)?$/i;
+  // The sheet's footer (copyright, CCLI numbers, usage notes) ends the chart.
+  const FOOTER = /^(ccli|©|\(c\)|copyright|for use solely|note:|all rights reserved|words and music|admin\.? by|administered by)/i;
+  const accidentals = (text) => text.replace(/♯/g, '#').replace(/♭/g, 'b');
   // Lines as drawn: the text pieces grouped by their position on the page (the sheet may be drawn
   // with positioned spans or SVG text, where innerText has no line breaks or no text at all).
   const drawnLines = () => {
     const pieces = [];
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const value = (node.nodeValue || '').replace(/ /g, ' ');
+      const value = (node.nodeValue || '').replace(/\u00a0/g, ' ');
       if (!value.trim()) continue;
       const range = document.createRange();
       range.selectNodeContents(node);
@@ -278,28 +281,59 @@ function readChordSheetScript(S) {
       if (line && Math.abs(piece.top - line.top) < Math.max(3, Math.min(piece.height, line.height) * 0.4)) line.pieces.push(piece);
       else lines.push({ top: piece.top, height: piece.height, pieces: [piece] });
     }
-    // Gaps between pieces become spaces in proportion to the drawn gap (at least one, at most eight).
+    const charWidths = pieces.map((piece) => piece.width / Math.max(1, piece.text.length)).filter((width) => width > 0).sort((a, b) => a - b);
+    const charWidth = charWidths[Math.floor(charWidths.length / 2)] || 8;
+    const left = container.getBoundingClientRect().left;
+    // Positions become spaces (one column per average character), so chords stay over their words.
+    // Pieces that touch (a word split around a chord) are joined without a space; two chords never are.
     return lines.map((line) => line.pieces.sort((a, b) => a.left - b.left).reduce((text, piece, index, all) => {
-      if (!index) return piece.text;
+      const column = Math.max(0, Math.min(200, Math.round((piece.left - left) / charWidth)));
+      if (!index) return ' '.repeat(column) + piece.text;
       const prev = all[index - 1];
-      const charWidth = prev.width / Math.max(1, prev.text.length) || 8;
-      const gap = piece.left - (prev.left + prev.width);
-      return text + ' '.repeat(Math.min(8, Math.max(1, Math.round(gap / charWidth)))) + piece.text;
-    }, ''));
+      const apart = piece.left - (prev.left + prev.width) > charWidth * 0.3 || (CHORD.test(prev.text) && CHORD.test(piece.text));
+      return text + ' '.repeat(Math.max(column - text.length, apart ? 1 : 0)) + piece.text;
+    }, '')).map((text) => (isChordLine(text) ? text : text.replace(/(\S) {2,}(?=\S)/g, '$1 '))); // lyric lines keep their own word spacing
   };
+  // Per section: the chord lines alone (Anthem's stage chords) and the chart (chord line over lyric line).
   const parse = (lines) => {
-  const sections = [];
-  let current = null;
-  for (const raw of lines) {
-    const line = raw.replace(/ /g, ' ').replace(/\s+$/g, '');
-    if (LABEL.test(line.trim())) {
-      current = { label: line.trim(), chords: [] };
-      sections.push(current);
-      continue;
+    const sections = [];
+    let current = null;
+    let pending = null;
+    const flush = () => {
+      if (current && pending !== null) current.lines.push({ chords: pending, lyrics: '' });
+      pending = null;
+    };
+    for (const raw of lines) {
+      const line = raw.replace(/\u00a0/g, ' ').replace(/\s+$/g, '');
+      if (!line.trim()) continue;
+      if (FOOTER.test(line.trim())) break;
+      if (LABEL.test(line.trim())) {
+        flush();
+        current = { label: line.trim(), chords: [], lines: [] };
+        sections.push(current);
+        continue;
+      }
+      if (!current) continue;
+      if (isChordLine(line)) {
+        flush();
+        current.chords.push(accidentals(line.trim()));
+        pending = accidentals(line);
+      } else {
+        current.lines.push({ chords: pending || '', lyrics: line });
+        pending = null;
+      }
     }
-    if (current && isChordLine(line)) current.chords.push(line.trim().replace(/♯/g, '#').replace(/♭/g, 'b'));
-  }
-  return sections.map((section) => ({ label: section.label, chords: section.chords.join('\n') })).filter((section) => section.chords);
+    flush();
+    return sections.map((section) => {
+      // Drop the indentation the whole section shares, keeping chords aligned over the lyrics.
+      const indents = section.lines.flatMap((entry) => [entry.chords, entry.lyrics]).filter((text) => text.trim()).map((text) => text.length - text.trimStart().length);
+      const cut = indents.length ? Math.min(...indents) : 0;
+      return {
+        label: section.label,
+        chords: section.chords.join('\n'),
+        lines: section.lines.map((entry) => ({ chords: entry.chords.slice(cut).replace(/\s+$/, ''), lyrics: entry.lyrics.slice(cut).trim() })),
+      };
+    }).filter((section) => section.chords);
   };
   // Both readings; the drawn one wins when it found chords and kept them on fewer lines (SVG text
   // and positioned pieces come out of innerText one piece per line).
@@ -309,7 +343,12 @@ function readChordSheetScript(S) {
   const useLayout = fromLayout.length > 0 && (!fromText.length || lineCount(fromLayout) < lineCount(fromText));
   const parsed = useLayout ? fromLayout : fromText;
   const how = useLayout ? 'layout' : 'text';
-  return { found: parsed.length > 0, sections: parsed, how };
+  return {
+    found: parsed.length > 0,
+    sections: parsed.map((section) => ({ label: section.label, chords: section.chords })),
+    chart: parsed.map((section) => ({ label: section.label, lines: section.lines })),
+    how,
+  };
 }
 
 /** The chord sheet's structure for the log: tag/class names and counts only, never its text. */

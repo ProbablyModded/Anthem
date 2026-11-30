@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { config } from '../config.js';
 import type { FastifyPluginAsync } from 'fastify';
-import type { Song, SongSection, SongSourceFile } from '@anthem/shared';
-import { hasSongFile, normalizeSongArrangements, paginateLyrics, refreshSongSlides, safePathSegment, sanitizeSongSource } from '@anthem/shared';
+import type { Song, SongChordChart, SongSection, SongSourceFile } from '@anthem/shared';
+import { hasSongFile, normalizeSongArrangements, paginateLyrics, refreshSongSlides, chordChartText, safePathSegment, sanitizeChordChart, sanitizeSongSource } from '@anthem/shared';
 import { db } from '../db.js';
 import { requireAuth, requireRole } from '../auth.js';
 import { toServiceItem, toSong } from '../mappers.js';
@@ -153,8 +153,8 @@ export const songRoutes: FastifyPluginAsync = async (app) => {
     );
     const source = sanitizeSongSource(body.source);
     if (source) {
-      // Files are only added through the files endpoint.
-      db.prepare('UPDATE songs SET source = ? WHERE id = ?').run(JSON.stringify({ ...source, files: [] }), id);
+      // Files (and the chord charts that come with them) are only added through the files endpoint.
+      db.prepare('UPDATE songs SET source = ? WHERE id = ?').run(JSON.stringify({ ...source, files: [], chordCharts: [] }), id);
     }
     if (body.arrangements !== undefined) {
       const arrangements = normalizeSongArrangements(body.arrangements, sections);
@@ -229,10 +229,10 @@ export const songRoutes: FastifyPluginAsync = async (app) => {
       values.push(JSON.stringify(arrangement));
     }
     if (body.source !== undefined) {
-      // Page URLs, offered keys and attribution; the stored file list is kept (files come from the files endpoint).
+      // Page URLs, offered keys and attribution; the stored files and chord charts are kept (they come from the files endpoint).
       const source = sanitizeSongSource(body.source);
       updates.push('source = ?');
-      values.push(JSON.stringify(source ? { ...source, files: existingSong.source?.files ?? [] } : {}));
+      values.push(JSON.stringify(source ? { ...source, files: existingSong.source?.files ?? [], chordCharts: existingSong.source?.chordCharts ?? [] } : {}));
     }
     if (updates.length === 0) return reply.code(400).send({ error: 'Nothing to update.' });
     updates.push('updated_at = ?');
@@ -293,6 +293,7 @@ export const songRoutes: FastifyPluginAsync = async (app) => {
       id: randomUUID(),
       resource,
       key,
+      format: '',
       filename,
       mimeType: (data.mimetype || 'application/octet-stream').slice(0, 120),
       size,
@@ -302,6 +303,46 @@ export const songRoutes: FastifyPluginAsync = async (app) => {
     const next = sanitizeSongSource({ ...source, files: [...source.files, file] });
     db.prepare('UPDATE songs SET source = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(next), new Date().toISOString(), id);
     return reply.code(201).send({ song: toSong(db.prepare('SELECT * FROM songs WHERE id = ?').get(id) as Record<string, unknown>), file });
+  });
+
+  /**
+   * Adds a chord chart read from SongSelect's chord sheet (chords over lyrics, in one key). It is
+   * kept as data in source.chordCharts and written as plain text next to the chord sheet PDF:
+   * song-files/{ccliId}/chords/{key}/chords-{key}.txt. A key that already has one is not replaced (resume).
+   */
+  app.post('/api/songs/:id/chord-charts', { preHandler: requireRole('admin', 'editor') }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const row = db.prepare('SELECT * FROM songs WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!row) return reply.code(404).send({ error: 'Song not found.' });
+    const song = toSong(row);
+    const source = song.source;
+    if (!source) return reply.code(400).send({ error: 'This song was not imported from SongSelect.' });
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const chart = sanitizeChordChart({ ...body, ccliId: source.ccliId, attribution: source.attribution || song.copyright, fileId: '', readAt: new Date().toISOString() });
+    if (!chart) return reply.code(400).send({ error: 'A chord chart needs a key and at least one section with chords or lyrics.' });
+    if (hasSongFile(source, 'chords', chart.key, 'text')) return { song, skipped: true };
+    const filename = safePathSegment(`chords-${chart.key}.txt`, 'chords.txt');
+    const folder = join(config.dataDir, 'song-files', safePathSegment(source.ccliId, 'unknown'), 'chords', safePathSegment(chart.key, 'key'));
+    await mkdir(folder, { recursive: true });
+    const text = chordChartText(chart, song.title);
+    const temp = join(config.tmpDir, `${randomUUID()}-chordchart`);
+    await writeFile(temp, text, 'utf8');
+    await rename(temp, join(folder, filename));
+    const file: SongSourceFile = {
+      id: randomUUID(),
+      resource: 'chords',
+      key: chart.key,
+      format: 'text',
+      filename,
+      mimeType: 'text/plain; charset=utf-8',
+      size: Buffer.byteLength(text, 'utf8'),
+      sourceUrl: chart.sourceUrl,
+      importedAt: chart.readAt,
+    };
+    const stored: SongChordChart = { ...chart, fileId: file.id };
+    const next = sanitizeSongSource({ ...source, files: [...source.files, file], chordCharts: [...source.chordCharts.filter((entry) => entry.key !== chart.key), stored] });
+    db.prepare('UPDATE songs SET source = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(next), new Date().toISOString(), id);
+    return reply.code(201).send({ song: toSong(db.prepare('SELECT * FROM songs WHERE id = ?').get(id) as Record<string, unknown>), file, chart: stored });
   });
 
   /** Downloads a stored SongSelect file, as it was saved. */

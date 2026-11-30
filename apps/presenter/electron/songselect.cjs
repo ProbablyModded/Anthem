@@ -45,8 +45,9 @@ function songSelectUrls(origin, page) {
   const base = `${origin}/songs/${page.ccliId}/${page.slug}`;
   return { songUrl: base, lyricsUrl: `${base}/viewlyrics`, chordsUrl: `${base}/viewchordsheet`, leadUrl: `${base}/viewleadsheet` };
 }
-function hasSongFile(source, resource, key) {
-  return Boolean(source && Array.isArray(source.files) && source.files.some((file) => file.resource === resource && (resource === 'lyrics' || file.key === key)));
+// format: '' the file as SongSelect exported it, 'text' the chord chart saved as text.
+function hasSongFile(source, resource, key, format = '') {
+  return Boolean(source && Array.isArray(source.files) && source.files.some((file) => file.resource === resource && (file.format || '') === format && (resource === 'lyrics' || file.key === key)));
 }
 
 function createSongSelect({ app, getControlWindow, readStoredSession, testMode, onSongsChanged }) {
@@ -424,9 +425,27 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
   // --- import steps ---------------------------------------------------------------------------------
   const shared = () => ({ hasSongFile, songSelectUrls });
 
+  /**
+   * Reads the chord sheet shown (already in `key`) as a chart, chords over lyrics, and stores it on
+   * the server: as data on the song and as chords-{key}.txt next to the PDF. Lyric text is never logged.
+   */
+  async function saveChordChart(song, key, url) {
+    const sheet = await exec(adapter.readChordSheet()).catch(() => ({ found: false, chart: [] }));
+    if (!sheet.found || !sheet.chart?.length) {
+      log(`chords ${key}: no chord text on the page (it may be drawn as an image); no text chart saved. outline: ${await exec(adapter.chordSheetOutline()).catch(() => 'unavailable')}`);
+      return { song, saved: false };
+    }
+    const result = await api('POST', `/api/songs/${encodeURIComponent(song.id)}/chord-charts`, { key, sourceUrl: url, sections: sheet.chart });
+    const lines = sheet.chart.reduce((sum, section) => sum + section.lines.length, 0);
+    log(`chords ${key}: text chart ${result.skipped ? 'already stored' : `stored (${sheet.chart.length} sections, ${lines} lines, read by ${sheet.how})`}`);
+    return { song: result.song ?? song, saved: true };
+  }
+
   async function downloadSheet({ song, resource, key, url, progress, keysSeen }) {
     const label = resource === 'chords' ? 'Chord sheet' : 'Lead sheet';
-    if (shared().hasSongFile(song.source, resource, key)) {
+    // What this key still needs: the PDF, and (chord sheets) the text chart. Stored ones are skipped.
+    const needs = () => ({ pdf: !shared().hasSongFile(song.source, resource, key), text: resource === 'chords' && !shared().hasSongFile(song.source, 'chords', key, 'text') });
+    if (!needs().pdf && !needs().text) {
       progress(resource, 'skipped', `${label} in ${key} is already in the library.`);
       return { song, status: 'skipped' };
     }
@@ -455,7 +474,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
       if (offered !== key) {
         log(`${resource}: key "${key}" is "${offered}" on SongSelect`);
         key = offered;
-        if (shared().hasSongFile(song.source, resource, key)) {
+        if (!needs().pdf && !needs().text) {
           progress(resource, 'skipped', `${label} in ${key} is already in the library.`);
           return { song, status: 'skipped' };
         }
@@ -483,6 +502,18 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
       }
       await sleep(400 * waitScale);
     }
+    let textNote = '';
+    let textSaved = false;
+    if (needs().text) {
+      const chart = await saveChordChart(song, key, url);
+      song = chart.song;
+      textSaved = chart.saved;
+      textNote = chart.saved ? ' with its chords as a text chart' : '; no chord text on the page, so no text chart';
+    }
+    if (!needs().pdf) {
+      progress(resource, textSaved ? 'done' : 'skipped', textSaved ? `Chord chart text in ${key} added (the PDF was already in the library).` : `${label} in ${key} is already in the library${textNote}.`);
+      return { song, status: textSaved ? 'done' : 'skipped' };
+    }
     progress(resource, 'running', `Downloading the ${label.toLowerCase()} in ${key}…`);
     const waiting = expectDownload(15000 * waitScale + 2000);
     const clicked = await exec(adapter.clickDownload(buttons));
@@ -503,7 +534,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
     }
     const result = await uploadFile(song, resource, key, download, url);
     log(`${resource} ${key}: stored ${download.size} bytes`);
-    progress(resource, 'done', `${label} in ${key} added.`);
+    progress(resource, 'done', `${label} in ${key} added${textNote}.`);
     await sleep(paceMs);
     return { song: result.song, status: 'done' };
   }

@@ -238,7 +238,7 @@ export function SongSelectPanel({
             {songs && songs.length === 0 ? <p className="side-empty">No songs imported from SongSelect yet.</p> : null}
             {songs?.map((entry) => {
               const source = entry.source!;
-              const present = (resource: 'chords' | 'lead') => source.files.filter((file) => file.resource === resource).map((file) => file.key);
+              const present = (resource: 'chords' | 'lead') => source.files.filter((file) => file.resource === resource && !file.format).map((file) => file.key);
               return (
                 <div className="ss-song" key={entry.id}>
                   <div className="ss-song-head">
