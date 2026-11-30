@@ -338,6 +338,27 @@ function detectSignInScript(S) {
   return { signInShown: !!__one(S.signIn) };
 }
 
+/**
+ * Whether a SongSelect page has finished drawing its content (it first shows an empty skeleton: the
+ * same blocks with no text and no toolbar). kind: 'song' | 'lyrics' | 'sheet'.
+ */
+function readyScript(S, kind) {
+  const text = (el) => ((el && (el.innerText || el.textContent)) || '').trim();
+  if (kind === 'song') return !!text(__one(S.title));
+  if (kind === 'lyrics') {
+    return __all(S.lyricsSection).some((section) => text(__one(S.lyricsSectionLabel, section)) && __all(S.lyricsLine, section).some((line) => text(line)));
+  }
+  if (kind === 'sheet') {
+    const control = __keyControl(S);
+    const keyShown = !!control && (control.tagName === 'SELECT' || __isKey(control.innerText || control.textContent));
+    const sheet = __one(S.chordSheet);
+    const sheetDrawn = !sheet || sheet.childElementCount > 0 || !!text(sheet);
+    const exportShown = __all(S.exportMenu).some((el) => __visible(el));
+    return (keyShown || exportShown) && sheetDrawn;
+  }
+  return true;
+}
+
 /** Whether any of the listed selectors is on the page (for waiting until a page has rendered). */
 function existsScript(S, names) {
   return names.some((name) => !!__one(S[name]));
@@ -413,6 +434,7 @@ module.exports = {
   detectChallenge: () => script(detectChallengeScript, SELECTORS),
   detectSignIn: () => script(detectSignInScript, SELECTORS),
   exists: (names) => script(existsScript, SELECTORS, names),
+  ready: (kind) => script(readyScript, SELECTORS, kind),
   snapshot: () => script(snapshotScript, SELECTORS),
   snapshotMenu: (which) => script(snapshotMenuScript, SELECTORS, which),
 };

@@ -267,7 +267,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
     const page = parsePage(view.webContents.getURL());
     if (!page) return stateSnapshot();
     const urls = songSelectUrls(new URL(view.webContents.getURL()).origin, page);
-    if (page.view !== 'chords') await go(urls.chordsUrl, ['keySelector']).catch(() => undefined);
+    if (page.view !== 'chords') await go(urls.chordsUrl, ['keySelector'], 'sheet').catch(() => undefined);
     const keys = await exec(adapter.readKeys()).catch(() => ({ found: false }));
     if (keys.found) lastInfo = { ...lastInfo, keys: keys.keys, currentKey: keys.current };
     else {
@@ -347,17 +347,25 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
   };
 
   /** Loads a page and waits until one of the named adapter targets (or a challenge) has rendered. */
-  async function go(url, waitFor, timeoutMs = 15000) {
+  // SongSelect first draws an empty skeleton (same blocks, no text, no toolbar) and fills it in a
+  // moment later, so a page counts as loaded only once its real content (kind) is there too.
+  async function go(url, waitFor, kind, timeoutMs = 20000) {
     if (!navigationAllowed(url)) throw new Error('That page is outside SongSelect.');
     await view.webContents.loadURL(url).catch(() => undefined);
     const end = Date.now() + timeoutMs * waitScale + 2000;
+    let found = false;
     while (Date.now() < end) {
       const blocked = await exec(adapter.detectChallenge()).catch(() => ({ blocked: false }));
       if (blocked.blocked) throw new StopImport(`SongSelect showed a verification or limit page ("${blocked.what}")`);
-      if (await exec(adapter.exists(waitFor)).catch(() => false)) return true;
-      await sleep(250);
+      found = found || (await exec(adapter.exists(waitFor)).catch(() => false));
+      if (found && (!kind || (await exec(adapter.ready(kind)).catch(() => false)))) {
+        await sleep(400 * waitScale); // let the rest of the page settle
+        return true;
+      }
+      await sleep(300);
     }
-    return false;
+    if (found && kind) log(`page not fully drawn after ${Math.round(timeoutMs * waitScale / 1000)}s (${kind}); reading what is there`);
+    return found;
   }
 
   async function guard() {
@@ -423,10 +431,10 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
       return { song, status: 'skipped' };
     }
     const buttons = resource === 'chords' ? 'chordSheetDownloadButton' : 'leadSheetDownloadButton';
-    const ready = await go(url, ['keySelector', buttons, 'exportMenu']);
+    const ready = await go(url, ['keySelector', buttons, 'exportMenu'], 'sheet');
     if (!parsePage(view.webContents.getURL())) {
       await waitForSongPage(progress);
-      await go(url, ['keySelector', buttons, 'exportMenu']);
+      await go(url, ['keySelector', buttons, 'exportMenu'], 'sheet');
     }
     if (!ready && !(await exec(adapter.exists(['keySelector', buttons, 'exportMenu'])).catch(() => false))) {
       progress(resource, 'missing', `SongSelect has no ${label.toLowerCase()} for this song.`);
@@ -509,7 +517,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
     try {
       progress('lyrics', 'running', 'Reading the song…');
       log(`import ${page.ccliId}: start (key ${key || 'default'})`);
-      await go(urls.songUrl, ['title']);
+      await go(urls.songUrl, ['title'], 'song');
       // SongSelect fills in some details (copyrights, administrators) after the page appears.
       let meta = await exec(adapter.readMetadata());
       for (let tries = 0; meta.loading && tries < 16; tries += 1) {
@@ -519,7 +527,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
       log(`import ${page.ccliId}: metadata title=${meta.title ? 'yes' : 'NO'} writers=${meta.writers ? 'yes' : 'NO'} copyright=${meta.copyright ? 'yes' : 'NO'} key=${meta.key || '-'} ccli=${meta.ccliNumber || '-'}`);
       if (!meta.title || !meta.copyright) await logSnapshot('song page metadata incomplete');
       if (meta.ccliNumber && meta.ccliNumber !== page.ccliId) throw new Error('The page shows a different CCLI number than its address.');
-      await go(urls.lyricsUrl, ['lyricsContainer']);
+      await go(urls.lyricsUrl, ['lyricsContainer'], 'lyrics');
       const lyrics = await exec(adapter.readLyrics());
       log(`import ${page.ccliId}: lyrics ${lyrics.sections.length} sections (${lyrics.how || 'none'})`);
       if (!lyrics.sections.length) await logSnapshot('lyrics page: no sections found');
@@ -601,7 +609,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
       };
       // The chord sheet in its default key: the offered keys, and the chords as text (Anthem
       // transposes those itself; SongSelect's export is only used for the PDFs).
-      await go(urls.chordsUrl, ['keySelector', 'chordSheet', 'exportMenu']);
+      await go(urls.chordsUrl, ['keySelector', 'chordSheet', 'exportMenu'], 'sheet');
       await guard();
       const found = await exec(adapter.readKeys());
       const currentOnPage = found.found ? found.current : await exec(adapter.currentKey()).catch(() => '');
