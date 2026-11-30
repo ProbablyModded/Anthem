@@ -6,14 +6,12 @@ import {
   groupColor,
   groupShortLabel,
   newId,
-  prefersFlats,
   songArrangements,
   semitoneDistance,
-  SONG_KEYS,
-  transposeChordChart,
   chordsInKey,
+  keysLike,
   normalizeKeyName,
-  transposeKey,
+  sameKey,
 } from '@anthem/shared';
 import { api } from '../api';
 import { songFromPlainText, songToPlainText } from '../songText';
@@ -23,6 +21,12 @@ import { EmptyState, Field, Modal, Spinner, useToast } from '../components/ui';
 import { SongSelectFiles } from '../components/SongSelectFiles';
 import { useAuth } from '../auth';
 import { useSectionColors } from '../sectionColors';
+
+/** All 12 keys in the song's mode, with the song's own spelling of its key (e.g. A# instead of Bb). */
+function keyChoices(songKey: string): string[] {
+  const own = normalizeKeyName(songKey);
+  return keysLike(own).map((key) => (own && sameKey(key, own) ? own : key));
+}
 
 const newSection = (label = 'Verse 1'): SongSection => ({
   id: newId(),
@@ -343,19 +347,18 @@ export function Songs() {
       notify('That current key could not be read. Use a key like G, Bb, or F#m.', 'error');
       return;
     }
-    if (semitones === 0) {
+    if (normalizeKeyName(fromKey) === normalizeKeyName(targetKey)) {
       notify(`The song is already in ${fromKey}.`, 'success');
       return;
     }
-    const preferFlatNames = prefersFlats(targetKey);
-    const nextKey = transposeKey(fromKey, semitones, preferFlatNames) ?? targetKey;
+    const nextKey = normalizeKeyName(targetKey);
     const hasChords = draft.sections.some((section) => (section.chords ?? '').trim());
     setDraft({
       ...draft,
       songKey: nextKey,
       sections: draft.sections.map((section) => ({
         ...section,
-        chords: transposeChordChart(section.chords ?? '', semitones, preferFlatNames),
+        chords: chordsInKey(section.chords ?? '', fromKey, nextKey),
       })),
     });
     notify(
@@ -525,9 +528,7 @@ export function Songs() {
                   title="Transpose the key and every stage chord chart"
                 >
                   <option value="">Choose target key…</option>
-                  {SONG_KEYS.filter((key) =>
-                    draft.songKey.trim().toLowerCase().endsWith('m') ? key.endsWith('m') : !key.endsWith('m'),
-                  ).map((key) => (
+                  {keysLike(draft.songKey).map((key) => (
                     <option value={key} key={key}>{key}</option>
                   ))}
                 </select>
@@ -549,12 +550,9 @@ export function Songs() {
                     aria-label="Show chords in key"
                     title="View the chords in another key without changing the song"
                   >
-                    {(draft.source?.keys.length ? draft.source.keys.map(normalizeKeyName) : SONG_KEYS.filter((key) =>
-                      draft.songKey.trim().toLowerCase().endsWith('m') ? key.endsWith('m') : !key.endsWith('m'),
-                    )).concat(draft.source?.keys.length && !draft.source.keys.map(normalizeKeyName).includes(normalizeKeyName(draft.songKey)) ? [draft.songKey] : [])
-                      .map((key) => (
-                        <option value={key} key={key}>{key}</option>
-                      ))}
+                    {keyChoices(draft.songKey).map((key) => (
+                      <option value={key} key={key}>{key}</option>
+                    ))}
                   </select>
                 </div>
               ) : null}
@@ -757,7 +755,7 @@ export function Songs() {
       </div>
       <Modal
         open={songSelectHelp !== null}
-        title={songSelectHelp === 'key' ? 'Get another key' : 'Import from SongSelect'}
+        title={songSelectHelp === 'key' ? 'PDF in another key' : 'Import from SongSelect'}
         onClose={() => setSongSelectHelp(null)}
         footer={<button type="button" className="button primary" onClick={() => setSongSelectHelp(null)}>OK</button>}
       >
@@ -771,7 +769,7 @@ export function Songs() {
             <li>Click the music-note button (SongSelect) in its top bar.</li>
             <li>
               {songSelectHelp === 'key'
-                ? 'Choose "Imported songs", then "Get another key…" for this song.'
+                ? 'Choose "Imported songs", then "PDF in another key…" for this song. (Optional: Anthem already shows the chords in all 12 keys.)'
                 : 'Find a song and click "Add this song". Pick a key or keep the default.'}
             </li>
           </ol>

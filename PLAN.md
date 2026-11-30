@@ -192,12 +192,13 @@ Still to do:
   - Built (2026-11-29): SongSelect in the presenter (music-note button in the top bar).
     - CCLI's own site runs in an embedded browser (isolated, sandboxed, sign-in kept in its own session), with an Anthem toolbar.
     - "Add this song" works on an open song page (detected on normal and in-page navigation; songselect.ccli.com only, one song per click). It imports the metadata, the lyrics as structured sections, the lyrics page's own download, and the chord and lead PDFs in the default key or a key picked in the dropdown.
-    - "Imported songs" → "Get another key…" fetches more keys later through the stored page URLs; downloaded keys show as present.
+    - "Imported songs" → "PDF in another key…" fetches more PDFs later through the stored page URLs; downloaded keys show as present.
     - Each song keeps its CCLI ID, page URLs, offered keys and attribution in songs.source (migration v22). Files are stored unmodified under song-files/{CCLI}/{resource}/{key}/ on the server.
     - Pages are driven only by reading and clicking the rendered page. All selectors live in apps/presenter/electron/songselect-adapter.cjs. No internal routes are called, and no download URLs are stored or reused.
     - One download at a time with pauses. Existing files are skipped, so a re-run resumes. A verification or limit page stops the import and says what was not imported. Lyric text is never logged.
     - Checked against the real site (2026-11-29/30): the song page, the lyrics page structure and the chord sheet's "Transpose Key" and "Export" buttons. Still unverified: what's inside those two menus, key switching, and download limits. When a step fails, the presenter's songselect.log records the page structure and the open menus.
     - Chords are also read as text from the chord sheet in the song's default key, and the web Songs page shows them in any key (view only; the saved chords stay in the original key).
+    - Built-in transposition (2026-11-30): the import reads the chord chart once, in the picked or default key, and Anthem shows it in all 12 keys itself (Songs key bar, presenter stage display and tablet stage, /band). Spelling follows the target key by scale step (Eb not D# in Bb, G#m not Abm in E, borrowed bVII stays flat), slash chords, extensions, (add9)/(maj7), bar lines and N.C. are handled, and chords stay over their lyric. "Get another key…" is now "PDF in another key…" and only downloads the printable PDF (optional).
 - [ ] SongSelect import on the server:
   - Today the presenter's embedded SongSelect browser is the only way to import; the server and the web app have no SongSelect browser session (the web Songs page sends people to the presenter).
   - Options to weigh:

@@ -34,7 +34,7 @@ describe('chord transposition', () => {
     const chart = ['[Verse]', 'G       D/F#', 'Am I a soldier of the cross', 'Em      C'].join('\n');
     assert.equal(
       transposeChordChart(chart, 2),
-      ['[Verse]', 'A       E/G#', 'Am I a soldier of the cross', 'F#m      D'].join('\n'),
+      ['[Verse]', 'A       E/G#', 'Am I a soldier of the cross', 'F#m     D'].join('\n'),
     );
   });
 
@@ -67,5 +67,72 @@ describe('chords shown in another key', () => {
     assert.equal(chordsInKey('G D', '', 'A'), 'G D');
     assert.equal(chordsInKey('G D', 'G', 'G'), 'G D');
     assert.equal(chordsInKey('G D', 'G', 'nope'), 'G D');
+  });
+});
+
+describe('key-aware spelling', () => {
+  it('spells every diatonic chord for the target key', async () => {
+    const { chordsInKey } = await import('./transpose.js');
+    const g = 'G  Am  Bm  C  D  Em  F#dim';
+    assert.equal(chordsInKey(g, 'G', 'Bb'), 'Bb  Cm  Dm  Eb  F  Gm  Adim');
+    assert.equal(chordsInKey(g, 'G', 'E'), 'E  F#m  G#m  A  B  C#m  D#dim');
+    assert.equal(chordsInKey(g, 'G', 'Db'), 'Db  Ebm  Fm  Gb  Ab  Bbm  Cdim');
+    assert.equal(chordsInKey(g, 'G', 'F#'), 'F#  G#m  A#m  B  C#  D#m  Fdim');
+    assert.equal(chordsInKey(g, 'G', 'Ab'), 'Ab  Bbm  Cm  Db  Eb  Fm  Gdim');
+  });
+
+  it('keeps borrowed chords as flats or sharps by their place in the scale', async () => {
+    const { chordsInKey } = await import('./transpose.js');
+    // bVII and bVI (Bb, Ab in C) stay flat-side chords.
+    assert.equal(chordsInKey('C  Bb  Ab  F', 'C', 'E'), 'E  D  C  A');
+    assert.equal(chordsInKey('C  Bb  Ab  F', 'C', 'A'), 'A  G  F  D');
+    // A secondary dominant (E in C → V of vi) stays a sharp-side chord.
+    assert.equal(chordsInKey('C  E/G#  Am', 'C', 'D'), 'D  F#/A#  Bm');
+    assert.equal(chordsInKey('C  E/G#  Am', 'C', 'Eb'), 'Eb  G/B  Cm');
+  });
+
+  it('treats Bb and A# as the same key and respells', async () => {
+    const { chordsInKey, sameKey } = await import('./transpose.js');
+    assert.equal(sameKey('Bb', 'A#'), true);
+    assert.equal(sameKey('F#m', 'Gbm'), true);
+    assert.equal(sameKey('Bb', 'Bbm'), false);
+    assert.equal(chordsInKey('A#  D#  F/A', 'A#', 'Bb'), 'Bb  Eb  F/A');
+  });
+
+  it('handles minor keys', async () => {
+    const { chordsInKey } = await import('./transpose.js');
+    assert.equal(chordsInKey('Em  C  G  D  B7', 'Em', 'Cm'), 'Cm  Ab  Eb  Bb  G7');
+    assert.equal(chordsInKey('Am  F  C  G  E', 'Am', 'F#m'), 'F#m  D  A  E  C#');
+  });
+
+  it('reads extensions, alterations and parentheses', async () => {
+    const { chordsInKey, isChordToken } = await import('./transpose.js');
+    for (const chord of ['Cmaj7', 'Am7b5', 'G7#9', 'Dsus', 'Dsus2', 'Esus4', 'C(add9)', 'Am(maj7)', 'F#m11', 'G13', 'C6/9', 'Bbmaj9', 'D2/F#', 'C-7', 'C+', 'B°', 'Cø7', 'E7alt', 'G5', 'Ab/C', 'B♭', 'F♯m']) {
+      assert.equal(isChordToken(chord), true, chord);
+    }
+    for (const word of ['Do', 'Be', 'Am-', 'Add', 'Cause', 'Bridge', 'Each', 'God', 'Amen', 'Gmajestic']) {
+      assert.equal(isChordToken(word), false, word);
+    }
+    assert.equal(chordsInKey('C(add9)  Am(maj7)  G7#9  B♭/D', 'C', 'D'), 'D(add9)  Bm(maj7)  A7#9  C/E');
+  });
+
+  it('keeps bar lines, repeats and N.C., and keeps chords over their lyric', async () => {
+    const { chordsInKey } = await import('./transpose.js');
+    assert.equal(chordsInKey('| G  /  C  / | D  N.C. (x2)', 'G', 'A'), '| A  /  D  / | E  N.C. (x2)');
+    assert.equal(chordsInKey('G       C       D', 'G', 'Ab'), 'Ab      Db      Eb');
+    assert.equal(chordsInKey('G       C       D', 'G', 'G#'), 'G#      C#      D#');
+    assert.equal(chordsInKey('Ab      Db      Eb', 'Ab', 'G'), 'G       C       D');
+  });
+
+  it('lists the 12 keys of the same mode and names keys the usual way', async () => {
+    const { keysLike, transposeKey, playingKey } = await import('./transpose.js');
+    assert.deepEqual(keysLike('G'), ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']);
+    assert.equal(keysLike('Em').length, 12);
+    assert.equal(keysLike('Em').every((key) => key.endsWith('m')), true);
+    assert.equal(transposeKey('G', 1), 'Ab');
+    assert.equal(transposeKey('A#', 0), 'Bb');
+    assert.equal(transposeKey('Em', 6), 'Bbm');
+    assert.equal(playingKey('G', ''), 'G');
+    assert.equal(playingKey('G', 'B♭'), 'Bb');
   });
 });

@@ -38,7 +38,8 @@ import {
   normalizeKeyName,
   sectionChordLines,
   songCharts,
-  SONG_KEYS,
+  keysLike,
+  sameKey,
 } from '@anthem/shared';
 import { api, ApiError, formatDate } from '../../api';
 import { useAuth } from '../../auth';
@@ -84,7 +85,6 @@ const store = {
 
 const fileUrl = (song: Song, file: SongSourceFile) => `/api/songs/${encodeURIComponent(song.id)}/files/${encodeURIComponent(file.id)}`;
 const isPdfFile = (file: SongSourceFile) => !(file as { format?: string }).format && (file.resource === 'chords' || file.resource === 'lead');
-const isMinor = (key: string) => /m$/.test(key.trim()) && !/maj$/i.test(key.trim());
 
 /**
  * The worship-team tablet: the setlist, each song's chord chart in the key the band plays, its
@@ -270,12 +270,13 @@ export function Band() {
   const originalKey = normalizeKeyName(song?.songKey || song?.source?.defaultKey || charts[0]?.key || '');
   const playKey = normalizeKeyName(item?.bandKey || originalKey);
   const keyOptions = useMemo(() => {
-    const minor = isMinor(originalKey || playKey);
-    const keys = new Set<string>(SONG_KEYS.filter((key) => isMinor(key) === minor));
-    for (const key of song?.source?.keys ?? []) keys.add(normalizeKeyName(key));
-    for (const chart of charts) keys.add(normalizeKeyName(chart.key));
-    if (playKey) keys.add(playKey);
-    return [...keys];
+    // All 12 keys (Anthem transposes the chart itself), in the spelling the song, its charts or
+    // SongSelect use when they name one (A# instead of Bb), and never the same key twice.
+    const keys = keysLike(originalKey || playKey);
+    const spellings = [playKey, originalKey, ...charts.map((chart) => chart.key), ...(song?.source?.keys ?? [])]
+      .map(normalizeKeyName)
+      .filter(Boolean);
+    return keys.map((key) => spellings.find((own) => sameKey(own, key)) ?? key);
   }, [song, charts, originalKey, playKey]);
   const pdfs = useMemo(() => (song?.source?.files ?? []).filter(isPdfFile), [song]);
   const keyBadge = (key: string) => {

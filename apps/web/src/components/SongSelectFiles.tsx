@@ -56,8 +56,8 @@ export function SongSelectFiles({ song, canEdit, onGetAnotherKey }: { song: Song
           {source.defaultKey ? <span className="muted"> · Default key {source.defaultKey}</span> : null}
         </div>
         {canEdit ? (
-          <button type="button" className="button small ghost" onClick={onGetAnotherKey} disabled={source.keys.length === 0}>
-            <KeyRound size={14} /> Get another key…
+          <button type="button" className="button small ghost" onClick={onGetAnotherKey} disabled={source.keys.length === 0} title="Optional: the chords already show in all 12 keys. This downloads a printable PDF in another key.">
+            <KeyRound size={14} /> PDF in another key…
           </button>
         ) : null}
       </div>

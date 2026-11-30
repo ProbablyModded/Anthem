@@ -441,10 +441,15 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
     return { song: result.song ?? song, saved: true };
   }
 
-  async function downloadSheet({ song, resource, key, url, progress, keysSeen }) {
+  /**
+   * One sheet in one key: its PDF and (chord sheets, when `withText`) the chords as a text chart.
+   * The import reads the text chart once, in the chosen or default key; Anthem transposes it into
+   * the other keys itself, so "PDF in another key" only downloads the PDF.
+   */
+  async function downloadSheet({ song, resource, key, url, progress, keysSeen, withText = true }) {
     const label = resource === 'chords' ? 'Chord sheet' : 'Lead sheet';
     // What this key still needs: the PDF, and (chord sheets) the text chart. Stored ones are skipped.
-    const needs = () => ({ pdf: !shared().hasSongFile(song.source, resource, key), text: resource === 'chords' && !shared().hasSongFile(song.source, 'chords', key, 'text') });
+    const needs = () => ({ pdf: !shared().hasSongFile(song.source, resource, key), text: withText && resource === 'chords' && !shared().hasSongFile(song.source, 'chords', key, 'text') });
     if (!needs().pdf && !needs().text) {
       progress(resource, 'skipped', `${label} in ${key} is already in the library.`);
       return { song, status: 'skipped' };
@@ -667,8 +672,14 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
       const sheet = await exec(adapter.readChordSheet()).catch(() => ({ found: false, sections: [] }));
       log(`import ${page.ccliId}: chord text ${sheet.sections.length} sections${sheet.how ? ` (${sheet.how})` : ''}`);
       if (!sheet.found) log(`chord sheet outline: ${await exec(adapter.chordSheetOutline()).catch((error) => `unavailable (${error.message})`)}`);
-      if (sheet.found && song.sections.length && !song.sections.some((section) => section.chords)) {
-        // Match by section label (in order); the chords stay in the default key.
+      // The key the chord text was read in: whatever the sheet shows now (SongSelect may remember a
+      // key picked earlier), else the default. Section chords are kept in the song's own key, so they
+      // are only filled in when that is the key they were read in.
+      const readKey = currentOnPage || defaultKey;
+      const songKeyMatches = !song.songKey || !readKey || adapter.sameKey(song.songKey, readKey);
+      if (sheet.found && !songKeyMatches) log(`import ${page.ccliId}: chords read in ${readKey}, song is in ${song.songKey}; section chords left as they are`);
+      if (sheet.found && songKeyMatches && song.sections.length && !song.sections.some((section) => section.chords)) {
+        // Match by section label (in order); the chords stay in the key they were read in.
         const pool = sheet.sections.map((entry) => ({ ...entry, used: false }));
         const sections = song.sections.map((section) => {
           const match = pool.find((entry) => !entry.used && entry.label.toLowerCase() === section.label.toLowerCase());
@@ -677,8 +688,8 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
           return { ...section, chords: match.chords };
         });
         if (sections.some((section) => section.chords)) {
-          song = (await api('PATCH', `/api/songs/${encodeURIComponent(song.id)}`, { sections, ...(song.songKey ? {} : { songKey: defaultKey }) })).song;
-          progress('lyrics', 'done', `Chords added as text in ${defaultKey || 'the default key'}; Anthem shows them in any key.`);
+          song = (await api('PATCH', `/api/songs/${encodeURIComponent(song.id)}`, { sections, ...(song.songKey ? {} : { songKey: readKey }) })).song;
+          progress('lyrics', 'done', `Chords added as text in ${readKey || 'the default key'}; Anthem shows them in all 12 keys.`);
         }
       }
       const target = key || currentOnPage || defaultKey;
@@ -701,7 +712,10 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
     return { song, results };
   }
 
-  /** "Get another key…": one key, chord and/or lead sheet, through the stored page URLs. */
+  /**
+   * "PDF in another key…" (optional): the chord and/or lead sheet PDF in one more key, through the
+   * stored page URLs. Anthem already shows the chords in every key without it.
+   */
   async function getAnotherKey({ songId, key, resources }) {
     if (busy) throw new Error('An import is already running.');
     await open();
@@ -724,7 +738,9 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
       for (const resource of wanted) {
         const url = resource === 'chords' ? song.source.chordsUrl : song.source.leadUrl;
         if (!url || !parsePage(url)) throw new Error('The stored SongSelect page address is not valid.');
-        const outcome = await downloadSheet({ song, resource, key, url, progress });
+        // A text chart is only read when the song has none yet (Anthem transposes the one it has).
+        const hasChart = Array.isArray(song.source.chordCharts) && song.source.chordCharts.length > 0;
+        const outcome = await downloadSheet({ song, resource, key, url, progress, withText: !hasChart });
         song = outcome.song;
         remaining.delete(resource);
       }

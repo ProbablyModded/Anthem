@@ -4,7 +4,7 @@
  */
 import type { SongArrangement, SongGroup } from './arrangement.js';
 import { currentGroupOrder, slideGroups } from './arrangement.js';
-import { chordsInKey, isChordToken } from './transpose.js';
+import { chordsInKey, isChordToken, normalizeKeyName } from './transpose.js';
 import type { ServiceItem, ServiceSection, Song } from './types.js';
 
 /** A chord chart line: chords spaced over the lyric under them (either can be empty). */
@@ -235,4 +235,17 @@ export function sectionChordLines(chords: string, lyrics: string): BandChartLine
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => ({ chords: '', lyrics: line }));
+}
+
+/**
+ * A song slide's chords as the band plays them: moved from the song's key into the service's band
+ * key (item meta `bandKey`) when one is set. `key` is the key shown, `from` the song's own key when
+ * they differ ('' otherwise).
+ */
+export function bandChords(chords: string, meta: Record<string, unknown> | null | undefined): { chords: string; key: string; from: string } {
+  const songKey = typeof meta?.songKey === 'string' ? normalizeKeyName(meta.songKey) : '';
+  const bandKey = typeof meta?.bandKey === 'string' ? normalizeKeyName(meta.bandKey) : '';
+  const key = bandKey || songKey;
+  if (!chords || !songKey || !bandKey || bandKey === songKey) return { chords, key, from: '' };
+  return { chords: chordsInKey(chords, songKey, bandKey), key, from: songKey };
 }

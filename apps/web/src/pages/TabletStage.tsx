@@ -1,13 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Circle, Clock3, RefreshCw, Wifi, WifiOff } from 'lucide-react';
 import type { Song, TabletStageState } from '@anthem/shared';
-import {
-  prefersFlats,
-  resolveTemplateVariables,
-  semitoneDistance,
-  SONG_KEYS,
-  transposeChordChart,
-} from '@anthem/shared';
+import { chordsInKey, keysLike, normalizeKeyName, resolveTemplateVariables } from '@anthem/shared';
 import { api } from '../api';
 
 interface LiveSummary {
@@ -100,9 +94,11 @@ export function TabletStage() {
     }
   }, [followLive, state?.songId]);
 
+  // Following the live song: show it in the key the presenter plays it in (the band key when set).
+  const liveKey = followLive && state?.songId && state.songId === selectedSong?.id ? state.songKey : '';
   useEffect(() => {
-    if (selectedSong) setViewKey(selectedSong.songKey);
-  }, [selectedSong?.id]);
+    if (selectedSong) setViewKey(liveKey || selectedSong.songKey);
+  }, [selectedSong?.id, liveKey]);
 
   const chartSections = useMemo(() => {
     if (!selectedSong) return [];
@@ -114,15 +110,9 @@ export function TabletStage() {
       .filter((section): section is (typeof selectedSong.sections)[number] => Boolean(section));
   }, [selectedSong]);
 
-  const transposeSemitones = useMemo(() => {
-    if (!selectedSong?.songKey.trim() || !viewKey.trim()) return 0;
-    return semitoneDistance(selectedSong.songKey, viewKey) ?? 0;
-  }, [selectedSong, viewKey]);
-
-  const preferFlatNames = useMemo(
-    () => (viewKey.trim() ? prefersFlats(viewKey) : selectedSong ? prefersFlats(selectedSong.songKey) : false),
-    [selectedSong, viewKey],
-  );
+  const fromKey = normalizeKeyName(selectedSong?.songKey ?? '');
+  const shownKey = normalizeKeyName(viewKey || fromKey);
+  const transposed = Boolean(fromKey && shownKey && shownKey !== fromKey);
 
   const syncAge = state ? Math.max(0, Math.floor((now - new Date(state.updatedAt).getTime()) / 1000)) : null;
   const syncLabel =
@@ -246,7 +236,7 @@ export function TabletStage() {
                     <div className="tablet-stage-chords">
                       <div>
                         <strong>Chords</strong>
-                        <span>{state.songKey ? `Key ${state.songKey}` : ''}{state.tempo ? ` · ${state.tempo} bpm` : ''}</span>
+                        <span>{state.songKey ? `Key ${state.songKey}${state.originalKey ? ` (from ${state.originalKey})` : ''}` : ''}{state.tempo ? ` · ${state.tempo} bpm` : ''}</span>
                       </div>
                       <pre>{state.chords}</pre>
                     </div>
@@ -312,9 +302,7 @@ export function TabletStage() {
                 disabled={!selectedSong?.songKey.trim()}
               >
                 <option value="">Original</option>
-                {SONG_KEYS.filter((key) =>
-                  selectedSong?.songKey.trim().toLowerCase().endsWith('m') ? key.endsWith('m') : !key.endsWith('m'),
-                ).map((key) => (
+                {keysLike(selectedSong?.songKey ?? '').map((key) => (
                   <option value={key} key={key}>{key}</option>
                 ))}
               </select>
@@ -343,7 +331,7 @@ export function TabletStage() {
                 <div className="tablet-chord-meta">
                   <span>Key {viewKey || selectedSong.songKey || '—'}</span>
                   {selectedSong.tempo ? <span>{selectedSong.tempo} bpm</span> : null}
-                  {transposeSemitones !== 0 ? <span>Transposed from {selectedSong.songKey}</span> : null}
+                  {transposed ? <span>Transposed from {selectedSong.songKey}</span> : null}
                 </div>
               </div>
 
@@ -351,9 +339,7 @@ export function TabletStage() {
                 <p className="tablet-chords-empty">This song has no sections yet.</p>
               ) : (
                 chartSections.map((section, index) => {
-                  const chords = transposeSemitones
-                    ? transposeChordChart(section.chords ?? '', transposeSemitones, preferFlatNames)
-                    : section.chords ?? '';
+                  const chords = transposed ? chordsInKey(section.chords ?? '', fromKey, shownKey) : section.chords ?? '';
                   return (
                     <section className="tablet-chord-section" key={`${section.id}-${index}`}>
                       <div className="tablet-chord-section-head">

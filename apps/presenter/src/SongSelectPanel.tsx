@@ -57,7 +57,7 @@ export function SongSelectPanel({
 }: {
   onClose: () => void;
   notify: (message: string) => void;
-  /** Opened from a song in the Service Editor: show that song's "Get another key…". */
+  /** Opened from a song in the Service Editor: show that song's "PDF in another key…". */
   focusSongId?: string | null;
 }) {
   const api = window.anthemSongSelect;
@@ -70,7 +70,7 @@ export function SongSelectPanel({
   const [another, setAnother] = useState<{ songId: string; key: string; chords: boolean; lead: boolean } | null>(null);
   const [error, setError] = useState('');
 
-  // Opened for one song (Service Editor → Songs → Get another key…): show it in the imported list.
+  // Opened for one song (Service Editor → Songs → PDF in another key…): show it in the imported list.
   useEffect(() => {
     if (!focusSongId) return;
     setShowLibrary(true);
@@ -199,7 +199,7 @@ export function SongSelectPanel({
                   }
                   setPickedKey(event.target.value);
                 }}
-                title="The chord and lead sheet PDFs come in this key; Anthem shows the chords in any key"
+                title="The chords are read and the PDFs downloaded in this key only; Anthem transposes the chords into the other 11 keys itself"
               >
                 <option value="">{defaultKey ? `${defaultKey} (default)` : 'Song’s default key'}</option>
                 {keys.filter((key) => key !== defaultKey).map((key) => (
@@ -275,8 +275,8 @@ export function SongSelectPanel({
                       <button type="button" className="p-button ghost" onClick={() => setAnother(null)}>Cancel</button>
                     </div>
                   ) : (
-                    <button type="button" className="p-button" disabled={source.keys.length === 0} title={source.keys.length ? undefined : 'Import the song again to read its keys'} onClick={() => setAnother({ songId: entry.id, key: '', chords: true, lead: true })}>
-                      Get another key…
+                    <button type="button" className="p-button" disabled={source.keys.length === 0} title={source.keys.length ? 'Optional: Anthem already shows the chords in all 12 keys. This only downloads a printable PDF.' : 'Import the song again to read its keys'} onClick={() => setAnother({ songId: entry.id, key: '', chords: true, lead: true })}>
+                      PDF in another key…
                     </button>
                   )}
                 </div>

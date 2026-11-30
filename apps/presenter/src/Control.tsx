@@ -78,6 +78,7 @@ import {
   resolveScreenSetup,
   sameScreenSetup,
   saveScreenSetup,
+  bandChords,
 } from '@anthem/shared';
 import type { BandKeyRequest, SavedScreenSetup, ScreenAspect, ScreenFit, ScreenSetupIds, ThemeOverrides } from '@anthem/shared';
 import { SlideView, rememberBackground, type BackgroundChoice } from '@anthem/renderer';
@@ -1087,6 +1088,8 @@ export function Control() {
 
     if (token && serverUrl) {
       const meta = slide.itemMeta ?? {};
+      const playing = bandChords(quickSlide ? '' : slide.slide.chords ?? '', meta);
+      const nextPlaying = bandChords(quickSlide || !following || following === slide ? '' : following.slide.chords ?? '', following?.itemMeta);
       const tabletState: TabletStageState = {
         serviceId: loaded.snapshot.service.id,
         serviceTitle: loaded.snapshot.service.title,
@@ -1105,10 +1108,11 @@ export function Control() {
           quickSlide || !following || following === slide
             ? ''
             : following.itemNotes || following.slide.notes || '',
-        chords: quickSlide ? '' : slide.slide.chords ?? '',
-        nextChords: quickSlide || !following || following === slide ? '' : following.slide.chords ?? '',
+        chords: playing.chords,
+        nextChords: nextPlaying.chords,
         songId: typeof meta.songId === 'string' ? meta.songId : '',
-        songKey: typeof meta.songKey === 'string' ? meta.songKey : '',
+        songKey: playing.key,
+        originalKey: playing.from,
         tempo: typeof meta.tempo === 'string' ? meta.tempo : '',
         startedAt,
         countdownTo,

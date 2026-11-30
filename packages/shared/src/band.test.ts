@@ -61,3 +61,15 @@ describe('band chord charts', () => {
     assert.equal(chartInArrangement(parseChartText(CHART), ['x'], [{ id: 'x', label: 'Outro' }]), null);
   });
 });
+
+describe('stage chords in the band key', () => {
+  it('moves slide chords into the service band key', async () => {
+    const { bandChords } = await import('./band.js');
+    assert.deepEqual(bandChords('G  D/F#  Em', { songKey: 'G', bandKey: 'A' }), { chords: 'A  E/G#  F#m', key: 'A', from: 'G' });
+    assert.deepEqual(bandChords('G  C', { songKey: 'G', bandKey: 'B♭' }), { chords: 'Bb  Eb', key: 'Bb', from: 'G' });
+    assert.deepEqual(bandChords('G  C', { songKey: 'G' }), { chords: 'G  C', key: 'G', from: '' });
+    assert.deepEqual(bandChords('G  C', { songKey: 'G', bandKey: 'G' }), { chords: 'G  C', key: 'G', from: '' });
+    assert.deepEqual(bandChords('G  C', {}), { chords: 'G  C', key: '', from: '' });
+    assert.deepEqual(bandChords('', undefined), { chords: '', key: '', from: '' });
+  });
+});

@@ -483,7 +483,10 @@ export interface TabletStageState {
   chords: string;
   nextChords: string;
   songId: string;
+  /** The key the chords are shown in (the service's band key when set, else the song's key). */
   songKey: string;
+  /** The song's own key when the chords were moved into a band key ('' or absent otherwise). */
+  originalKey?: string;
   tempo: string;
   startedAt: string | null;
   countdownTo: string | null;

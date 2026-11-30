@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Circle } from 'lucide-react';
 import type { PresentationState } from '@anthem/shared';
-import { aspectRatioOf, containBox, isScreenAspect, lyricFlowText, mergeLyricFlow, resolveLyricFlowAlign, resolveTemplateVariables, slideText, slideTextAlign } from '@anthem/shared';
+import { aspectRatioOf, bandChords, containBox, isScreenAspect, lyricFlowText, mergeLyricFlow, resolveLyricFlowAlign, resolveTemplateVariables, slideText, slideTextAlign } from '@anthem/shared';
 import { LyricFlowView } from '@anthem/renderer';
 import { LyricScroll } from './LyricScroll';
 
@@ -65,10 +65,12 @@ export function StageDisplay({ state, now }: { state: PresentationState; now: Da
       ? `${String(Math.floor(countdownSeconds / 60)).padStart(2, '0')}:${String(countdownSeconds % 60).padStart(2, '0')}`
       : '';
   const meta = slide?.itemMeta ?? {};
-  const songKey = typeof meta.songKey === 'string' ? meta.songKey : '';
+  // Chords in the band's key for this service, when one is set (else the song's own key).
+  const playing = bandChords(slide?.slide.chords?.trim() ?? '', meta);
+  const songKey = playing.key;
   const tempo = typeof meta.tempo === 'string' ? meta.tempo : '';
   const songMeta = [songKey ? `Key ${songKey}` : '', tempo ? `${tempo} bpm` : ''].filter(Boolean).join(' · ');
-  const chords = slide?.slide.chords?.trim() ?? '';
+  const chords = playing.chords;
   const config = state.stageConfig ?? { showClock: true, showCountdown: true, showNotes: true, showChords: true };
   const variables = {
     clock: now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
@@ -174,7 +176,7 @@ export function StageDisplay({ state, now }: { state: PresentationState; now: Da
         <section className="stage-chords">
           <div className="stage-chords-head">
             <strong>Chords</strong>
-            <span>{songKey ? `Key ${songKey}` : 'No key set'}</span>
+            <span>{songKey ? `Key ${songKey}${playing.from ? ` (from ${playing.from})` : ''}` : 'No key set'}</span>
           </div>
           <pre>{chords}</pre>
         </section>
