@@ -115,7 +115,7 @@ Fixed in source, typechecks pass, not yet verified on real hardware:
 Still to do:
 
 - [ ] Rebuild and run the presenter on the booth PC with two projectors: unplug/replug, crash-reload, video sound, Black over a quick screen, recording upload.
-- [ ] Commit the November presenter changes to git.
+- [x] Commit the November presenter changes to git (pushed to ProbablyModded/Anthem main).
 - [ ] Automated tests for the presenter main process (output reconcile, live-state restore, recording files, sync cache). There are no presenter tests today; `npm test` covers shared and server code only.
 - [ ] Android TV signage app: reliable reconnect after network loss and start on boot.
 
@@ -215,7 +215,7 @@ Still to do:
 - [x] Metrics/health and monitoring page.
 - [ ] Restore drill and documented disaster recovery.
 - [ ] Multi-campus/room support only if the church actually needs it.
-- [ ] Housekeeping: remove the duplicate `FEATURE_GAPS.7z` and refresh README to match the presenter changes.
+- [x] Housekeeping: removed the duplicate `FEATURE_GAPS.7z` and refreshed the README (setup page, SongSelect, band tablets, transposition, media folders, song search).
 
 ## Definition of done for v1
 
