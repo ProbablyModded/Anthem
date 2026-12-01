@@ -41,7 +41,7 @@
 ## Milestone 2 — Make it trustworthy (mostly done)
 
 - [x] Unit tests for slide generation, sanitization, Bible reference parsing, Bible import formats, and password hashing (`npm test`).
-- [ ] Integration tests for auth, service conflicts, and snapshot integrity.
+- [x] Integration tests for auth, service conflicts, and snapshot integrity (`apps/server/src/integration.test.ts`: a real server on a temporary data folder; setup lock, sign-in, roles, sign-out, stale-save 409, immutable and versioned snapshots, missing-media publish block).
 - [x] Manual end-to-end flow verified: create service → design slides → publish → presenter sync → output + stage, including video background and offline cached load.
 - [ ] Automated end-to-end test for that same flow.
 - [x] Presenter: auto-recover output and stage windows after display hot-plug; renderer crash reload.
