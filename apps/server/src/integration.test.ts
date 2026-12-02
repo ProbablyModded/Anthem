@@ -4,78 +4,24 @@
  * snapshot integrity.
  */
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { randomBytes } from 'node:crypto';
+import { startTestServer, type TestServer } from './test-support.js';
 
-const port = 3900 + Math.floor(Math.random() * 500);
-const base = `http://127.0.0.1:${port}`;
-const dataDir = mkdtempSync(join(tmpdir(), 'anthem-it-'));
-const adminEmail = 'admin@anthem.test';
-const adminPassword = `it-${randomBytes(9).toString('hex')}`;
-let server: ChildProcess;
-
-async function call(path: string, options: { method?: string; token?: string; body?: unknown; headers?: Record<string, string> } = {}) {
-  const response = await fetch(`${base}${path}`, {
-    method: options.method ?? 'GET',
-    headers: {
-      ...(options.body !== undefined ? { 'content-type': 'application/json' } : {}),
-      ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
-      ...options.headers,
-    },
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
-  const text = await response.text();
-  let json: any = null;
-  try {
-    json = text ? JSON.parse(text) : null;
-  } catch {
-    json = text;
-  }
-  return { status: response.status, body: json };
-}
-
-async function login(email: string, password: string) {
-  const result = await call('/api/auth/login', { method: 'POST', body: { email, password } });
-  assert.equal(result.status, 200, JSON.stringify(result.body));
-  return result.body.token as string;
-}
+let server: TestServer;
+let adminEmail = '';
+let adminPassword = '';
+const call: TestServer['call'] = (path, options) => server.call(path, options);
+const login = (email: string, password: string) => server.login(email, password);
 
 before(async () => {
-  server = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
-    cwd: resolve(import.meta.dirname, '..'),
-    env: {
-      ...process.env,
-      DATA_DIR: dataDir,
-      PORT: String(port),
-      HOST: '127.0.0.1',
-      PUBLIC_URL: base,
-      ANTHEM_ADMIN_EMAIL: adminEmail,
-      ANTHEM_ADMIN_PASSWORD: adminPassword,
-    },
-    stdio: 'ignore',
-  });
-  for (let attempt = 0; attempt < 120; attempt += 1) {
-    try {
-      if ((await fetch(`${base}/api/health`)).ok) return;
-    } catch {
-      // Not up yet.
-    }
-    await new Promise((done) => setTimeout(done, 250));
-  }
-  throw new Error('The test server did not start.');
+  server = await startTestServer();
+  adminEmail = server.adminEmail;
+  adminPassword = server.adminPassword;
 });
 
-after(() => {
-  server?.kill();
-  try {
-    rmSync(dataDir, { recursive: true, force: true });
-  } catch {
-    // Windows may still hold the database for a moment; the OS cleans temp folders.
-  }
+after(async () => {
+  await server.stop();
+  server.cleanup();
 });
 
 describe('auth', () => {

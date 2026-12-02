@@ -21,6 +21,12 @@ export const backupRoutes: FastifyPluginAsync = async (app) => {
     archive.on('error', (error: Error) => request.log.error(error));
     archive.file(snapshot, { name: 'anthem.db' });
     archive.directory(config.mediaDir, 'media');
+    // Always a media/ entry, so a backup taken before any upload restores too.
+    archive.append('', { name: 'media/.keep' });
+    // Custom fonts and SongSelect files (PDFs, chord charts) are referenced by the database too.
+    if (existsSync(config.fontsDir)) archive.directory(config.fontsDir, 'fonts');
+    const songFiles = join(config.dataDir, 'song-files');
+    if (existsSync(songFiles)) archive.directory(songFiles, 'song-files');
     void archive.finalize();
 
     reply
@@ -55,17 +61,16 @@ export const backupRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(400).send({ error: 'That zip does not look like an Anthem backup.' });
     }
     let hasDb = false;
-    let hasMedia = false;
     for (const entry of entries) {
       const name = entry.entryName.replace(/\\/g, '/');
       if (name.includes('..') || name.startsWith('/')) {
         return reply.code(400).send({ error: 'The backup contains an unsafe path.' });
       }
       if (name === 'anthem.db') hasDb = true;
-      if (name.startsWith('media/')) hasMedia = true;
     }
-    if (!hasDb || !hasMedia) {
-      return reply.code(400).send({ error: 'The backup must contain anthem.db and a media/ folder.' });
+    // Older backups of a server with no uploads have no media/ folder; an empty one is made below.
+    if (!hasDb) {
+      return reply.code(400).send({ error: 'The backup must contain anthem.db.' });
     }
 
     const staging = join(config.dataDir, 'restore', randomUUID());
@@ -74,6 +79,7 @@ export const backupRoutes: FastifyPluginAsync = async (app) => {
       zip.extractAllTo(staging, true);
       const stagedDb = join(staging, 'anthem.db');
       if (!existsSync(stagedDb)) throw new Error('The backup database was not extracted.');
+      mkdirSync(join(staging, 'media'), { recursive: true });
       const check = new DatabaseSync(stagedDb, { readOnly: true });
       try {
         const integrity = check.prepare('PRAGMA integrity_check').get() as { integrity_check?: string };

@@ -142,9 +142,11 @@ Everything is under the server's `DATA_DIR` (default `./data`, Docker `/data`):
 
 - `anthem.db` — SQLite database (WAL mode)
 - `media/` — uploaded images/videos and transcoded files
+- `fonts/` — custom font uploads
+- `song-files/` — SongSelect PDFs and chord charts
 - `tmp/` — upload staging
 
-Administrators can download a consistent zip from **Settings → Self-hosting → Download complete backup**. It contains a SQLite snapshot of `anthem.db` and the complete `media/` folder. For a cold backup or restore, stop the container and copy or replace the whole directory.
+Administrators can download a consistent zip from **Settings → Self-hosting → Download complete backup**. It contains a SQLite snapshot of `anthem.db` and the `media/`, `fonts/` and `song-files/` folders, and restores from the same page (applied on the next restart). For a cold backup or restore, stop the server and copy or replace the whole directory. See [docs/DISASTER_RECOVERY.md](docs/DISASTER_RECOVERY.md) for restoring and what to do if something fails on a Sunday.
 
 ## Security notes
 

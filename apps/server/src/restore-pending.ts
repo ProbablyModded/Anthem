@@ -19,16 +19,20 @@ if (existsSync(marker)) {
     mkdirSync(backup, { recursive: true });
     const liveDb = join(config.dataDir, 'anthem.db');
     const liveMedia = join(config.dataDir, 'media');
+    // Fonts and SongSelect files come back too when the backup has them (older backups don't:
+    // then the current folders stay as they are).
+    const optional = ['fonts', 'song-files'].filter((name) => existsSync(join(staging, name)));
     const moved: string[] = [];
 
     try {
-      for (const file of [liveDb, `${liveDb}-wal`, `${liveDb}-shm`, liveMedia]) {
+      for (const file of [liveDb, `${liveDb}-wal`, `${liveDb}-shm`, liveMedia, ...optional.map((name) => join(config.dataDir, name))]) {
         if (!existsSync(file)) continue;
         renameSync(file, join(backup, file.slice(config.dataDir.length + 1)));
         moved.push(file);
       }
       renameSync(stagedDb, liveDb);
       renameSync(stagedMedia, liveMedia);
+      for (const name of optional) renameSync(join(staging, name), join(config.dataDir, name));
       rmSync(marker, { force: true });
       rmSync(staging, { recursive: true, force: true });
       console.log(`[anthem] restored backup. Previous data is in ${backup}`);
@@ -38,8 +42,9 @@ if (existsSync(marker)) {
         if (!existsSync(liveDb) && existsSync(join(backup, 'anthem.db'))) {
           renameSync(join(backup, 'anthem.db'), liveDb);
         }
-        if (!existsSync(liveMedia) && existsSync(join(backup, 'media'))) {
-          renameSync(join(backup, 'media'), liveMedia);
+        for (const name of ['media', ...optional]) {
+          const live = join(config.dataDir, name);
+          if (!existsSync(live) && existsSync(join(backup, name))) renameSync(join(backup, name), live);
         }
       } catch (rollbackError) {
         console.error('[anthem] restore rollback failed too', rollbackError);

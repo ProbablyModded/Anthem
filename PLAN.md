@@ -213,7 +213,7 @@ Still to do:
 - [ ] Update/rollback workflow for server and presenter.
 - [x] Diagnostics bundle (logs, schema version, recent errors).
 - [x] Metrics/health and monitoring page.
-- [ ] Restore drill and documented disaster recovery.
+- [x] Restore drill and documented disaster recovery (2026-12-02): [docs/DISASTER_RECOVERY.md](docs/DISASTER_RECOVERY.md), and `apps/server/src/restore-drill.test.ts` runs backup → restore on a fresh server → restart → verify in `npm test`. Fixed along the way: a backup taken before any upload couldn't be restored, and backups now include custom fonts and SongSelect files.
 - [ ] Multi-campus/room support only if the church actually needs it.
 - [x] Housekeeping: removed the duplicate `FEATURE_GAPS.7z` and refreshed the README (setup page, SongSelect, band tablets, transposition, media folders, song search).
 
