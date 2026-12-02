@@ -52,6 +52,27 @@ export interface OscConfig {
   status?: string;
 }
 
+export interface NdiConfig {
+  enabled: boolean;
+  sourceName: string;
+  resolution: '720p' | '1080p' | '4k';
+  frameRate: 25 | 30 | 50 | 60;
+  /** No logo bug, ticker or lower third. */
+  clean: boolean;
+  /** Key + fill: transparent background with an alpha channel. */
+  alpha: boolean;
+}
+
+export interface NdiStatus extends NdiConfig {
+  state: 'off' | 'sending' | 'missing' | 'error';
+  message: string;
+  runtimeVersion: string;
+  connections: number;
+  frames: number;
+  dropped: number;
+  runtimeUrl: string;
+}
+
 export interface PendingRecording {
   id: string;
   file: string;
@@ -130,6 +151,9 @@ export interface AnthemApi {
   videoEnded: (mediaId: string) => Promise<boolean>;
   getOscConfig: () => Promise<OscConfig>;
   setOscConfig: (config: Partial<OscConfig>) => Promise<OscConfig>;
+  getNdiConfig: () => Promise<NdiStatus>;
+  setNdiConfig: (config: Partial<NdiConfig>) => Promise<NdiStatus>;
+  openNdiDownload: () => Promise<void>;
   recordingStart: () => Promise<{ id: string; file: string }>;
   recordingChunk: (id: string, chunk: ArrayBuffer) => Promise<boolean>;
   recordingFinish: (id: string) => Promise<{ id: string; file: string; size: number } | null>;

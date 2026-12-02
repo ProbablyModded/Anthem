@@ -91,7 +91,7 @@ import { SongSelectPanel } from './SongSelectPanel';
 import { FontFaceStyles } from './FontFaceStyles';
 import { ApiError, getMe, getServices, login, normalizeServer, serverRequest, spotifyNowPlaying, spotifySectionResume, spotifySectionStart, spotifySectionStop, uploadAudio, watchServerChanges } from './api';
 import { ArrangementPanel } from './ArrangementPanel';
-import type { CachedSummary, OscConfig, OutputProfile, PendingRecording, RemoteCommand, SyncProgress } from './global';
+import type { CachedSummary, NdiConfig, NdiStatus, OscConfig, OutputProfile, PendingRecording, RemoteCommand, SyncProgress } from './global';
 
 type Tab = 'online' | 'cached';
 
@@ -301,6 +301,8 @@ export function Control() {
   const [oscConfig, setOscConfig] = useState<OscConfig | null>(null);
   const [oscPortDraft, setOscPortDraft] = useState('');
   const [oscHostsDraft, setOscHostsDraft] = useState('');
+  const [ndiStatus, setNdiStatus] = useState<NdiStatus | null>(null);
+  const [ndiNameDraft, setNdiNameDraft] = useState('');
   const [qrOpen, setQrOpen] = useState(false);
   const [qrImages, setQrImages] = useState<{ stage: string; remote: string } | null>(null);
   const [outputsOpen, setOutputsOpen] = useState(false);
@@ -439,6 +441,25 @@ export function Control() {
     };
   }, [qrOpen, webUrls]);
 
+  // While NDI is on, refresh how many receivers are watching.
+  const ndiOn = Boolean(ndiStatus?.enabled);
+  useEffect(() => {
+    if (!api?.getNdiConfig || !ndiOn) return;
+    const timer = window.setInterval(() => {
+      void api.getNdiConfig().then(setNdiStatus).catch(() => undefined);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [api, ndiOn]);
+
+  function changeNdi(patch: Partial<NdiConfig>) {
+    if (!api?.setNdiConfig) return;
+    void api.setNdiConfig(patch).then((status) => {
+      setNdiStatus(status);
+      setNdiNameDraft(status.sourceName);
+      if (status.state === 'sending' && patch.enabled) flash(`NDI source "${status.sourceName}" is on.`);
+    });
+  }
+
   useEffect(() => {
     if (!api) {
       setError('Open this window inside the Anthem Presenter app.');
@@ -452,6 +473,10 @@ export function Control() {
       setOscConfig(config);
       setOscPortDraft(String(config.port));
       setOscHostsDraft(config.allowedHosts.join(', '));
+    }).catch(() => undefined);
+    void api.getNdiConfig?.().then((status) => {
+      setNdiStatus(status);
+      setNdiNameDraft(status.sourceName);
     }).catch(() => undefined);
     void restoreFromMain();
     const offSync = api.onSyncProgress((value) => setProgress(value));
@@ -4046,6 +4071,102 @@ export function Control() {
               </button>
               <span className="setup-hint">Status: {oscConfig?.status ?? '…'}</span>
             </div>
+          </div>
+
+          <div className="setup-section">
+            <div className="side-title">NDI® output</div>
+            <p className="setup-hint">
+              Sends the audience output over the network as an NDI source, for OBS, vMix, Wirecast or a switcher. It works
+              with or without a projector open. Needs the free NDI Runtime from{' '}
+              <a href="#" onClick={(event) => { event.preventDefault(); void api?.openNdiDownload?.(); }}>ndi.video</a>.
+            </p>
+            <label className="toggle-row">
+              <span>Send NDI</span>
+              <input
+                type="checkbox"
+                checked={ndiStatus?.enabled ?? false}
+                disabled={!ndiStatus}
+                onChange={(event) => changeNdi({ enabled: event.target.checked })}
+              />
+            </label>
+            <div className="grid-2">
+              <label className="field compact-field">
+                <span className="field-label">Source name</span>
+                <input
+                  className="p-input"
+                  value={ndiNameDraft}
+                  maxLength={63}
+                  onChange={(event) => setNdiNameDraft(event.target.value)}
+                  onBlur={() => {
+                    if (ndiStatus && ndiNameDraft.trim() !== ndiStatus.sourceName) changeNdi({ sourceName: ndiNameDraft });
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') (event.target as HTMLInputElement).blur();
+                  }}
+                  placeholder="Anthem"
+                />
+              </label>
+              <label className="field compact-field">
+                <span className="field-label">Size and frame rate</span>
+                <select
+                  value={`${ndiStatus?.resolution ?? '1080p'}@${ndiStatus?.frameRate ?? 30}`}
+                  disabled={!ndiStatus}
+                  onChange={(event) => {
+                    const [resolution, rate] = event.target.value.split('@');
+                    changeNdi({ resolution: resolution as NdiConfig['resolution'], frameRate: Number(rate) as NdiConfig['frameRate'] });
+                  }}
+                >
+                  {(['720p', '1080p', '4k'] as const).flatMap((resolution) =>
+                    [25, 30, 50, 60].map((rate) => (
+                      <option key={`${resolution}@${rate}`} value={`${resolution}@${rate}`}>
+                        {resolution === '4k' ? '4K' : resolution} · {rate} fps
+                      </option>
+                    )),
+                  )}
+                </select>
+              </label>
+            </div>
+            <label className="toggle-row">
+              <span>Clean feed (no logo, ticker or lower third)</span>
+              <input
+                type="checkbox"
+                checked={ndiStatus?.clean ?? false}
+                disabled={!ndiStatus}
+                onChange={(event) => changeNdi({ clean: event.target.checked })}
+              />
+            </label>
+            <label className="toggle-row">
+              <span>Key + fill (transparent background, for words over a camera)</span>
+              <input
+                type="checkbox"
+                checked={ndiStatus?.alpha ?? false}
+                disabled={!ndiStatus}
+                onChange={(event) => changeNdi({ alpha: event.target.checked })}
+              />
+            </label>
+            {ndiStatus?.state === 'missing' ? (
+              <div className="setup-actions">
+                <span className="setup-hint screens-warning">NDI Runtime is not installed on this computer.</span>
+                <button type="button" className="p-button small" onClick={() => void api?.openNdiDownload?.()}>
+                  Get NDI Runtime
+                </button>
+                <button type="button" className="p-button small ghost" onClick={() => changeNdi({ enabled: true })}>
+                  Try again
+                </button>
+              </div>
+            ) : null}
+            <span className="setup-hint">
+              Status:{' '}
+              {!ndiStatus
+                ? '…'
+                : ndiStatus.state === 'sending'
+                  ? `sending "${ndiStatus.sourceName}" to ${ndiStatus.connections} receiver${ndiStatus.connections === 1 ? '' : 's'}`
+                  : ndiStatus.state === 'off'
+                    ? 'off'
+                    : ndiStatus.message}
+              {ndiStatus?.runtimeVersion ? ` · ${ndiStatus.runtimeVersion}` : ''}
+            </span>
+            <p className="setup-hint">NDI® is a registered trademark of Vizrt NDI AB.</p>
           </div>
 
           <div className="setup-section">

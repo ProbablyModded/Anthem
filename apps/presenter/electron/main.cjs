@@ -8,6 +8,7 @@ const { createReadStream, existsSync, statSync } = require('node:fs');
 const { randomBytes } = require('node:crypto');
 const os = require('node:os');
 const core = require('./presenter-core.cjs');
+const ndi = require('./ndi.cjs');
 const { writeFileAtomicSync, writeFileAtomic, encodeOsc } = core;
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -732,6 +733,7 @@ function broadcastState() {
   for (const win of outputWindows) sendStateTo(win);
   sendStateTo(stageWindow);
   sendStateTo(previewWindow);
+  sendStateTo(ndiWindow);
   broadcastWebState();
   if (controlWindow && !controlWindow.isDestroyed()) {
     controlWindow.webContents.send('presenter-state', {
@@ -757,6 +759,150 @@ function closeOutputs(clearAssignments = true) {
     powerBlockerId = null;
   }
   broadcastState();
+}
+
+// ---------------------------------------------------------------------------
+// NDI® output. A hidden offscreen window renders the audience output at a fixed size and its
+// frames go out as an NDI source (OBS, vMix, Wirecast, TriCaster…). It runs whether or not a
+// projector is open. NDI® is a registered trademark of Vizrt NDI AB.
+// ---------------------------------------------------------------------------
+let ndiConfig = ndi.normalizeNdiConfig({});
+let ndiRuntime = null;
+let ndiWindow = null;
+let ndiSender = null;
+let ndiTimer = null;
+let ndiFrame = null;
+let ndiFrameDirty = false;
+let ndiBitmap = null;
+let ndiState = { state: 'off', message: '' };
+
+function ndiStatus() {
+  return {
+    ...ndiConfig,
+    state: ndiState.state,
+    message: ndiState.message,
+    runtimeVersion: ndiRuntime?.version || '',
+    connections: ndiSender ? ndiSender.connections() : 0,
+    frames: ndiSender ? ndiSender.stats().frames : 0,
+    dropped: ndiSender ? ndiSender.stats().dropped : 0,
+    runtimeUrl: ndi.NDI_RUNTIME_URL,
+  };
+}
+
+function stopNdi(next = { state: 'off', message: '' }) {
+  if (ndiTimer) clearInterval(ndiTimer);
+  ndiTimer = null;
+  const closing = ndiWindow;
+  ndiWindow = null;
+  if (closing && !closing.isDestroyed()) closing.destroy();
+  if (ndiSender) ndiSender.close();
+  ndiSender = null;
+  ndiFrame = null;
+  ndiBitmap = null;
+  ndiFrameDirty = false;
+  ndiState = next;
+}
+
+function startNdi() {
+  stopNdi();
+  if (!ndiConfig.enabled) return ndiStatus();
+  if (!ndiRuntime) {
+    const loaded = ndi.loadNdiRuntime();
+    if (!loaded.api) {
+      appendDiagnostic('ndi', [loaded.error, ...(loaded.tried || [])].join('\n'));
+      ndiState = {
+        state: loaded.missing ? 'missing' : 'error',
+        message: loaded.missing ? 'Install the free NDI Runtime, then turn NDI on again.' : loaded.error,
+      };
+      return ndiStatus();
+    }
+    ndiRuntime = loaded;
+  }
+  const size = ndi.ndiFrameSize(ndiConfig);
+  const alpha = ndiConfig.alpha;
+  try {
+    ndiSender = ndi.createNdiSender(ndiRuntime.api, {
+      name: ndiConfig.sourceName,
+      width: size.width,
+      height: size.height,
+      frameRate: ndiConfig.frameRate,
+      alpha,
+    });
+  } catch (error) {
+    appendDiagnostic('ndi', error);
+    stopNdi({ state: 'error', message: error.message });
+    return ndiStatus();
+  }
+
+  const win = new BrowserWindow({
+    show: false,
+    width: size.width,
+    height: size.height,
+    useContentSize: true,
+    frame: false,
+    skipTaskbar: true,
+    focusable: false,
+    transparent: alpha,
+    backgroundColor: alpha ? '#00000000' : '#000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      backgroundThrottling: false,
+      offscreen: true,
+    },
+  });
+  ndiWindow = win;
+  win.webContents.setAudioMuted(true);
+  win.webContents.on('did-finish-load', () => {
+    win.webContents.setFrameRate(ndiConfig.frameRate);
+    win.webContents.invalidate();
+    sendStateTo(win);
+  });
+  let corrected = false;
+  win.webContents.on('paint', (_event, _dirty, image) => {
+    if (ndiWindow !== win) return;
+    const got = image.getSize();
+    if (!corrected && (got.width !== size.width || got.height !== size.height) && got.width > 0) {
+      // Offscreen pages can paint at the screen's scale (e.g. 125%). Shrink the page once so
+      // its pixels match the NDI frame instead of resizing every frame.
+      corrected = true;
+      const factor = got.width / win.getContentSize()[0];
+      if (factor > 0 && Math.abs(factor - 1) > 0.01) {
+        win.setContentSize(Math.round(size.width / factor), Math.round(size.height / factor));
+      }
+    }
+    ndiFrame = image;
+    ndiFrameDirty = true;
+  });
+  loadView(win, 'output', ndi.ndiOutputQuery(ndiConfig));
+
+  ndiTimer = setInterval(() => {
+    if (!ndiSender || !ndiFrame) return;
+    if (ndiFrameDirty) {
+      ndiFrameDirty = false;
+      let image = ndiFrame;
+      const got = image.getSize();
+      if (got.width !== size.width || got.height !== size.height) image = image.resize({ ...size, quality: 'good' });
+      const bitmap = image.toBitmap();
+      if (bitmap.length !== size.width * size.height * 4) return;
+      ndiBitmap = alpha ? ndi.unpremultiplyBgra(bitmap) : bitmap;
+    }
+    // Unchanged slides are sent again at the frame rate, so receivers see a steady source.
+    if (ndiBitmap) ndiSender.send(ndiBitmap, size);
+  }, Math.round(1000 / ndiConfig.frameRate));
+  ndiState = { state: 'sending', message: '' };
+  return ndiStatus();
+}
+
+function configureNdi(patch = {}) {
+  const before = JSON.stringify(ndiConfig);
+  ndiConfig = ndi.normalizeNdiConfig(patch, ndiConfig);
+  writeSettings({ ndi: ndiConfig });
+  // Restart only when something changed, or to retry after the runtime was installed.
+  if (JSON.stringify(ndiConfig) !== before || (ndiConfig.enabled && ndiState.state !== 'sending')) return startNdi();
+  return ndiStatus();
 }
 
 let audioOutputId = null;
@@ -1592,6 +1738,9 @@ ipcMain.handle('video-ended', (_event, mediaId) => {
 });
 ipcMain.handle('get-osc-config', () => ({ enabled: oscEnabled, port: oscPort, allowedHosts: oscAllowedHosts, status: oscStatus }));
 ipcMain.handle('set-osc-config', (_event, config) => configureOsc(config ?? {}));
+ipcMain.handle('get-ndi-config', () => ndiStatus());
+ipcMain.handle('set-ndi-config', (_event, config) => configureNdi(config ?? {}));
+ipcMain.handle('open-ndi-download', () => require('electron').shell.openExternal(ndi.NDI_RUNTIME_URL));
 ipcMain.handle('recording-start', () => recordingStart());
 ipcMain.handle('recording-chunk', (_event, id, chunk) => recordingChunk(id, chunk));
 ipcMain.handle('recording-finish', (_event, id) => recordingFinish(id));
@@ -1670,6 +1819,7 @@ ipcMain.handle('get-diagnostics', () => {
     stageDisplayId: desiredStageDisplayId,
     audioOutputId,
     osc: { enabled: oscEnabled, port: oscPort, status: oscStatus },
+    ndi: ndiStatus(),
     webPort,
     hasPresentationState: Boolean(lastState),
   };
@@ -1694,6 +1844,7 @@ app.on('before-quit', () => {
   }
   closeOutputs();
   closeStage();
+  stopNdi();
   if (assetServer) assetServer.close();
   if (webServer) webServer.close();
   if (editorServer) editorServer.close();
@@ -1708,6 +1859,7 @@ app.whenReady().then(async () => {
     if (Number.isInteger(savedSettings.osc.port)) oscPort = savedSettings.osc.port;
     if (Array.isArray(savedSettings.osc.allowedHosts)) oscAllowedHosts = savedSettings.osc.allowedHosts;
   }
+  if (savedSettings.ndi && typeof savedSettings.ndi === 'object') ndiConfig = ndi.normalizeNdiConfig(savedSettings.ndi);
   Menu.setApplicationMenu(null);
   await startAssetServer();
   await startWebServer().catch((error) => {
@@ -1715,6 +1867,7 @@ app.whenReady().then(async () => {
   });
   if (oscEnabled) startOsc();
   else oscStatus = 'off';
+  if (ndiConfig.enabled) startNdi();
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) =>
     callback(permission === 'midi' || permission === 'midiSysex' || permission === 'media' || permission === 'microphone'),
   );
@@ -1861,6 +2014,7 @@ app.whenReady().then(async () => {
     controlWindow = null;
     closeOutputs();
     closeStage();
+    stopNdi();
     app.quit();
   });
 }).catch((error) => {

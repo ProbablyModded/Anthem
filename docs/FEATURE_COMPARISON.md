@@ -81,7 +81,7 @@ Key: ✅ has it · ◐ partial or limited · ❌ no · `?` not confirmed from cu
 | Edge blend / keystone / per-output colour | ✅ | ✅ | ❌ | ❌ | ❌ | — | ◐ | ❌ |
 | Video sound routed to a chosen audio device | ◐ one output, default device | ✅ | ✅ | ✅ | ✅ | — | ✅ audio routing | ✅ |
 | Live camera / video input on screen | ❌ | ✅ | ✅ NDI in | `?` | ◐ | — | ✅ | ❌ |
-| NDI output | ❌ | ✅ | ✅ | ✅ | ❌ | — | ✅ | ❌ |
+| NDI output | ✅ (needs the free NDI Runtime; clean feed, key + fill, no audio yet) | ✅ | ✅ | ✅ | ❌ | — | ✅ | ❌ |
 | SDI / DeckLink output, alpha key | ❌ (alpha video in browser only) | ✅ | ❌ | ✅ alpha + SDI | ❌ | — | ✅ | ❌ |
 | Built-in streaming (RTMP) | ❌ | ◐ Resi | ❌ | ✅ | ❌ (OBS) | — | ✅ | ❌ |
 | Offline operation of the booth | ✅ full snapshot | ✅ | ✅ | ✅ downloaded | ✅ | — | ✅ | ✅ |
@@ -149,7 +149,7 @@ The ranking weighs how many churches use the feature every week, and whether a c
 | 2 | **Planning Center Services import** | Around 78,000 churches plan in PCO. Many want their presenter to pull the plan rather than replace PCO. | ProPresenter, Proclaim, FreeShow, OpenLP (EasyWorship planned) | Medium: PCO has a public OAuth API; map plan items to Anthem services. |
 | 3 | **Bundled Bible translations** | Scripture is on screen every Sunday. A new install has no Bible until someone imports a file or gets an API.Bible key. | All commercial tools; FreeShow and OpenLP download in-app | Small: ship public-domain KJV, WEB and ASV, and add a one-click download list. |
 | 4 | **Signed installer, auto-update, tested Mac build** | Volunteers hit SmartScreen warnings and manual updates; Mac booths are common. | All competitors | Store MSIX is in progress (`docs/WINDOWS_SIGNING.md`); updater is in `PLAN.md`. Mac needs a build and test pass. |
-| 5 | **NDI output (and NDI/camera input)** | Most churches now livestream. Anthem's clean feed works through OBS window capture but not as a network source. | ProPresenter, EasyWorship, Proclaim, FreeShow | Medium to large: native NDI add-on for Electron. |
+| 5 | **NDI input (camera) and NDI audio** | Most churches now livestream. NDI video output shipped on 2 December 2026 (presenter Setup → NDI output); it sends no audio yet and there is no NDI or camera input. | ProPresenter, EasyWorship, Proclaim, FreeShow | Medium: audio needs a capture of the output's sound; input needs a receiver in the output window. |
 | 6 | **Full-fidelity PowerPoint** | Pastors and announcements still arrive as PowerPoint. PDF loses animation; PPTX keeps only text. | All except PCO | Medium: LibreOffice conversion on the server, or render PPTX to images plus notes. |
 | 7 | **Built-in media library** | Small churches have no designer and expect backgrounds and countdowns out of the box. | ProPresenter, EasyWorship, Proclaim, MediaShout | Small to medium: curate a larger free (CC0) pack, or Unsplash/Pixabay search like MediaShout. |
 | 8 | **Different content per output** (e.g. lyrics on main, lower third only on stream) | Common in churches with a livestream or side screens. Anthem mirrors plus a clean feed. | ProPresenter, EasyWorship, Proclaim, FreeShow | Medium: per-role layer rules in the renderer. |

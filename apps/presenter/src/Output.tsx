@@ -148,6 +148,8 @@ export function OutputView() {
   const [now, setNow] = useState(() => new Date());
   const params = new URLSearchParams(window.location.search);
   const clean = params.get('clean') === '1';
+  // NDI key + fill: the words only, over a transparent frame (slide backgrounds are left out).
+  const alpha = params.get('alpha') === '1';
   // Exactly one output window plays sound, so mirrored projectors do not
   // double the audio.
   const withSound = params.get('audio') === '1';
@@ -200,6 +202,12 @@ export function OutputView() {
     // Makes this box the frame for the fixed-position layers inside it (logo, lower third, ticker…).
     transform: 'translateZ(0)',
   };
+
+  useEffect(() => {
+    if (!alpha) return;
+    document.documentElement.classList.add('output-alpha');
+    return () => document.documentElement.classList.remove('output-alpha');
+  }, [alpha]);
 
   useEffect(() => {
     if (embedded) {
@@ -363,7 +371,7 @@ export function OutputView() {
 
   return (
     <MediaPlaybackProvider value={playback}>
-    <div className="output-root">
+    <div className={`output-root ${alpha ? 'alpha' : ''}`}>
       {previewMode && !embedded ? (
         <div className={`output-preview-badge ${state?.live && !state.black ? 'on-air' : ''}`}>
           Audience preview · {state?.black ? 'Black' : state?.live ? 'On air' : 'Off air (showing selection)'}
@@ -376,7 +384,7 @@ export function OutputView() {
           <>
             {/* Keyed on the effective background only: an inherited (carried-over) background,
                 including a playing video, stays mounted across slide changes. */}
-            <BackgroundStack
+            {alpha ? null : <BackgroundStack
               backgroundKey={backgroundKey}
               slide={slide}
               cut={effectiveTransition === 'cut'}
@@ -390,7 +398,7 @@ export function OutputView() {
                   mediaTrim={state?.mediaTrim}
                 />
               )}
-            />
+            />}
             {lyricFlow ? (
               state?.clear ? null : (
                 <LyricFlowView
@@ -458,7 +466,7 @@ export function OutputView() {
             ) : null}
             {state?.countdownTo ? <Countdown target={state.countdownTo} /> : null}
           </>
-        ) : logoScreen ? (
+        ) : alpha ? null : logoScreen ? (
           <LogoScreen
             image={state?.logoImage ?? null}
             background={state?.logoBackground}

@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@types/qrcode": "^1.5.6",
+    "koffi": "3.3.7",
     "lucide-react": "^1.75.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
@@ -47,7 +48,9 @@
       "package.json"
     ],
     "asarUnpack": [
-      "web-dist/backgrounds/**"
+      "web-dist/backgrounds/**",
+      "node_modules/koffi/**",
+      "node_modules/@koromix/**"
     ],
     "win": {
       "icon": "build/icon.ico",
