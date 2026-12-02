@@ -1,7 +1,7 @@
 # Windows code signing plan (free)
 
 Status: plan only, nothing applied yet. Researched 2 December 2026.
-Scope: Anthem Presenter (`apps/presenter`). Anthem Server (`apps/server-windows`) can follow the same path afterwards.
+Scope: Anthem Presenter (`apps/presenter`). Anthem Server (`apps/server-windows`) is covered in [Anthem Server on the Store](#anthem-server-on-the-store).
 
 ## Where we are today
 
@@ -118,6 +118,42 @@ Other facts to know:
    - Submit the installer `.exe` to SignPath as a second signing request, then attach the signed installer to the GitHub release.
    - Signing twice matters. If only the installer is signed, the app `.exe` it installs is still unsigned.
 4. **File metadata.** SignPath checks that the product name and version in every signed file match the project. electron-builder already sets `productName` "Anthem Presenter" and the version from `package.json`. Set the product name in SignPath to match it.
+
+## Anthem Server on the Store
+
+**Yes, it can go on the Store too, as a second listing under the same free account.** It needs a few code changes first, because the tray app relies on things that work differently inside an MSIX package.
+
+### How it is packaged today
+
+`apps/server-windows` builds an NSIS installer for a tray-only Electron app (`electron/main.cjs`):
+
+- It starts a bundled `node.exe` that runs the server with `tsx` on port 3000.
+- It keeps all data in `%ProgramData%\Anthem`.
+- It turns on "start when I sign in" the first time it runs (`app.setLoginItemSettings`), and launches with `--hidden` at sign-in.
+
+### What changes in an MSIX
+
+| Area | Inside MSIX | Change needed |
+| --- | --- | --- |
+| Separate listing | Each package has its own identity | Reserve **Anthem Server** in Partner Center and add its own `appx` block (`identityName`, `publisher`, `displayName` "Anthem Server", `applicationId` "AnthemServer"). It's a separate product with its own review, but there's no extra cost |
+| Running a background server | Allowed. Electron apps run as full-trust desktop apps (`runFullTrust`), so spawning the bundled `node.exe` and listening on port 3000 works | None |
+| Firewall | Same as now. Windows asks the first time `node.exe` listens, and other PCs can only connect after the user allows it. A packaged app can't add firewall rules silently | In the Store description, say to click **Allow** on the firewall prompt |
+| Start at sign-in | `setLoginItemSettings` writes a registry Run key, which doesn't work from a package. MSIX uses a declared **startup task** instead, which the user controls in **Settings → Apps → Startup** | Set `"addAutoLaunchExtension": true` in the `appx` block. When `process.windowsStore` is true, hide the tray menu's "Start when I sign in" item or point it to that Settings page. A startup task can't pass `--hidden`, so don't open the browser on automatic starts |
+| Start on by default | Microsoft enables a desktop app's startup task after the user has launched the app once. Store reviewers may still question auto-start the user didn't choose | Ask on first run ("Start Anthem Server when you sign in?") rather than switching it on silently |
+| Data in `%ProgramData%\Anthem` | Full-trust apps can still write there. (Only `%AppData%` writes are redirected into the package.) The data survives uninstall, as it does now, and the NSIS and Store versions share it | Test it. Don't run both versions at once, because they would fight over port 3000 and the same database |
+| Install folder | Read-only. `tsx` writes its cache to the temp folder, so that's fine | Check nothing writes under `resources/server` |
+| Windows service | MSIX can't install a classic Windows service for Store apps. Anthem doesn't use one; it runs while a user is signed in, as now | None. Mention in the docs that the PC must stay signed in |
+| No window | Store testers launch the app and may see only a tray icon | The app already opens `/setup` in the browser on first run. Add a certification note: "tray app; runs a local web server; opens in your browser" |
+| ffmpeg | Not bundled, same as now | None |
+
+### Signing
+
+It's the same as the presenter. Microsoft signs the Store package, so Store installs show no SmartScreen warning. The NSIS `.exe` on GitHub stays unsigned until SignPath covers it. With SignPath, the server would be a second artifact in the same project, signed in the same two passes. The bundled `node.exe` is already signed by the Node.js project, which keeps it clear of SignPath's rule that you only sign your own binaries.
+
+### Extra steps for Nick
+
+1. In the same Partner Center account, create a second product and reserve **Anthem Server**. Copy its three identity values.
+2. When submitting, use the certification notes field to explain that it is a tray app with a local web server, and that it needs ffmpeg for video thumbnails.
 
 ## Expected SmartScreen behaviour
 
