@@ -40,9 +40,11 @@ The open song defects from the handoff were addressed in source: the plain-text 
 - **External or native integrations:** SongSelect/CCLI API access needs credentials; API.Bible needs a key and licensed formats; NDI/SDI needs SDK/hardware; full-fidelity PowerPoint/Keynote import and alpha-video backgrounds need further native media work.
 - **Local server links:** links from temporary tool sessions are not a dependable way to reach Nick's local server. Run the app from a local PowerShell session on the PC and keep that process open when using localhost.
 
-See [`PLAN.md`](../PLAN.md) and [`FEATURE_GAPS.md`](../FEATURE_GAPS.md) for the project checklists and detailed feature inventory.
+See [`PLAN.md`](../PLAN.md) and [`FEATURE_GAPS.md`](../FEATURE_GAPS.md) for the project checklists, and [`FEATURE_COMPARISON.md`](FEATURE_COMPARISON.md) for the feature inventory and competitor comparison.
 
 ## Competitive gaps by priority
+
+> **Superseded (2 December 2026):** the competitor comparison below is kept for history. The current, code-based inventory and ranked gaps are in [FEATURE_COMPARISON.md](FEATURE_COMPARISON.md).
 
 These categories describe product priorities, not a feature-by-feature scorecard. Competitor features below are summarized from their current official product pages and documentation linked at the end.
 
