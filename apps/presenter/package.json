@@ -42,6 +42,7 @@
       "dist/**/*",
       "web-dist/**/*",
       "electron/**/*",
+      "!electron/**/*.test.cjs",
       "package.json"
     ],
     "asarUnpack": [

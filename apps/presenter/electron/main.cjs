@@ -9,6 +9,8 @@ const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { randomBytes } = require('node:crypto');
 const os = require('node:os');
+const core = require('./presenter-core.cjs');
+const { writeFileAtomicSync, writeFileAtomic, encodeOsc } = core;
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling');
@@ -117,31 +119,6 @@ function writeSettings(patch) {
     appendDiagnostic('settings-write', error);
   }
   return next;
-}
-
-function writeFileAtomicSync(target, contents) {
-  const temp = `${target}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, contents);
-  try {
-    const handle = fs.openSync(temp, 'r+');
-    fs.fsyncSync(handle);
-    fs.closeSync(handle);
-  } catch {
-    // fsync is best effort.
-  }
-  fs.renameSync(temp, target);
-}
-
-async function writeFileAtomic(target, contents) {
-  const temp = `${target}.${process.pid}.tmp`;
-  const handle = await fsp.open(temp, 'w');
-  try {
-    await handle.writeFile(contents);
-    await handle.sync().catch(() => undefined);
-  } finally {
-    await handle.close();
-  }
-  await fsp.rename(temp, target);
 }
 
 let cacheRoot;
@@ -340,35 +317,6 @@ const OSC_COMMANDS = {
   '/anthem/clearquick': 'clear-quick',
 };
 
-function padOsc(value) {
-  const bytes = Buffer.from(value, 'utf8');
-  const padded = Buffer.alloc(bytes.length + (4 - (bytes.length % 4)));
-  bytes.copy(padded);
-  return padded;
-}
-
-function encodeOsc(address, args = []) {
-  const tags = [','];
-  const payload = [];
-  for (const arg of args) {
-    if (typeof arg === 'number' && Number.isInteger(arg)) {
-      tags.push('i');
-      const buffer = Buffer.alloc(4);
-      buffer.writeInt32BE(arg, 0);
-      payload.push(buffer);
-    } else if (typeof arg === 'number') {
-      tags.push('f');
-      const buffer = Buffer.alloc(4);
-      buffer.writeFloatBE(arg, 0);
-      payload.push(buffer);
-    } else if (typeof arg === 'string') {
-      tags.push('s');
-      payload.push(padOsc(arg));
-    }
-  }
-  return Buffer.concat([padOsc(address), padOsc(tags.join('')), ...payload]);
-}
-
 function sendOsc(target) {
   if (!target || !target.host || !target.address) return false;
   const socket = dgram.createSocket('udp4');
@@ -404,9 +352,7 @@ function startOsc() {
   socket.on('message', (message, remote) => {
     try {
       if (oscAllowedHosts.length > 0 && !oscAllowedHosts.includes(remote.address)) return;
-      let end = message.indexOf(0);
-      if (end < 0) end = message.length;
-      const address = message.subarray(0, end).toString('utf8').trim().toLowerCase();
+      const address = core.oscAddress(message);
       const command = OSC_COMMANDS[address];
       if (!command || !controlWindow || controlWindow.isDestroyed()) return;
       controlWindow.webContents.send('remote-command', command);
@@ -667,18 +613,7 @@ function primaryDisplay() {
 /** The display that holds most of a window (like screen.getDisplayMatching, but fake-display aware). */
 function displayForBounds(bounds) {
   if (!fakeDisplays) return screen.getDisplayMatching(bounds);
-  let best = primaryDisplay();
-  let bestArea = -1;
-  for (const display of fakeDisplays) {
-    const b = display.bounds;
-    const w = Math.max(0, Math.min(bounds.x + bounds.width, b.x + b.width) - Math.max(bounds.x, b.x));
-    const h = Math.max(0, Math.min(bounds.y + bounds.height, b.y + b.height) - Math.max(bounds.y, b.y));
-    if (w * h > bestArea) {
-      best = display;
-      bestArea = w * h;
-    }
-  }
-  return best;
+  return core.displayForBounds(bounds, fakeDisplays, primaryDisplay());
 }
 function controlDisplayId() {
   if (!controlWindow || controlWindow.isDestroyed()) return null;
@@ -717,13 +652,7 @@ function occupiedDisplayIds() {
  * audience output itself is never moved onto the operator's screen.
  */
 function rescueControlWindow() {
-  const current = controlDisplayId();
-  if (current === null) return;
-  const occupied = occupiedDisplayIds();
-  if (!occupied.has(current)) return;
-  const displays = allDisplays();
-  const primary = primaryDisplay();
-  const free = [primary, ...displays].find((display) => display && !occupied.has(String(display.id)));
+  const free = core.rescueDisplay({ currentId: controlDisplayId(), occupiedIds: occupiedDisplayIds(), displays: allDisplays(), primary: primaryDisplay() });
   if (free) {
     moveControlTo(free.id);
     if (!controlWindow.isDestroyed()) controlWindow.webContents.send('control-moved', { displayId: free.id });
@@ -902,35 +831,26 @@ function createOutputWindow(display) {
  * reload or blank the other one.
  */
 function reconcileOutputs() {
-  const displays = allDisplays();
-  const wanted = outputDisplayIds
-    .map((id) => displays.find((display) => String(display.id) === String(id)))
-    .filter(Boolean);
-  const wantedIds = new Set(wanted.map((display) => String(display.id)));
-
-  for (const win of [...outputWindows]) {
-    const display = displays.find((item) => String(item.id) === win.anthemDisplayId);
-    const healthy = !win.isDestroyed() && !win.webContents.isCrashed();
-    if (!healthy || !wantedIds.has(win.anthemDisplayId) || win.anthemKey !== outputKey(win.anthemDisplayId)) {
-      if (!win.isDestroyed()) win.destroy();
-      outputWindows = outputWindows.filter((item) => item !== win);
-      continue;
-    }
-    if (display) {
-      const bounds = win.getBounds();
-      const target = display.bounds;
-      if (bounds.x !== target.x || bounds.y !== target.y || bounds.width !== target.width || bounds.height !== target.height) {
-        win.setBounds(target);
-        goFullScreen(win);
-      }
-    }
+  const windows = [...outputWindows];
+  const plan = core.planOutputs({
+    displays: allDisplays(),
+    wantedIds: outputDisplayIds,
+    windows: windows.map((win) => {
+      const healthy = !win.isDestroyed() && !win.webContents.isCrashed();
+      return { displayId: win.anthemDisplayId, key: win.anthemKey, healthy, bounds: healthy ? win.getBounds() : null };
+    }),
+    keyFor: outputKey,
+  });
+  for (const { index, bounds } of plan.move) {
+    windows[index].setBounds(bounds);
+    goFullScreen(windows[index]);
   }
-
-  for (const display of wanted) {
-    if (!outputWindows.some((win) => win.anthemDisplayId === String(display.id))) {
-      outputWindows.push(createOutputWindow(display));
-    }
+  for (const index of plan.close) {
+    const win = windows[index];
+    if (!win.isDestroyed()) win.destroy();
+    outputWindows = outputWindows.filter((item) => item !== win);
   }
+  for (const display of plan.create) outputWindows.push(createOutputWindow(display));
 
   if (outputWindows.length > 0 && powerBlockerId === null) {
     powerBlockerId = powerSaveBlocker.start('prevent-display-sleep');
@@ -1403,22 +1323,9 @@ function builtInAssetUrls() {
 }
 
 function cachedFor(record) {
-  const assetUrls = builtInAssetUrls();
-  for (const media of record.payload.media || []) {
-    const filename = record.files?.[media.id];
-    if (!filename) continue;
-    const filePath = path.join(mediaCache, media.id, filename);
-    if (!existsSync(filePath)) continue;
-    assetUrls[media.id] = `${assetBase()}/media/${media.id}/${encodeURIComponent(filename)}`;
-  }
-  const fontUrls = {};
-  for (const font of record.payload.fonts || []) {
-    const filename = record.fontFiles?.[font.id];
-    if (!filename) continue;
-    const filePath = path.join(fontsCache, font.id, filename);
-    if (!existsSync(filePath)) continue;
-    fontUrls[font.id] = `${assetBase()}/fonts/${font.id}/${encodeURIComponent(filename)}`;
-  }
+  const cached = core.cachedAssetUrls(record, { mediaDir: mediaCache, fontsDir: fontsCache, base: assetBase() });
+  const assetUrls = { ...builtInAssetUrls(), ...cached.assetUrls };
+  const fontUrls = cached.fontUrls;
   return {
     snapshot: record.payload,
     assetUrls,
@@ -1594,25 +1501,20 @@ async function removeCached(serviceId) {
 
 /** Delete cached media/fonts that no downloaded service references any more. */
 async function pruneMediaCache() {
-  const keepMedia = new Set();
-  const keepFonts = new Set();
+  const records = [];
   const files = await fsp.readdir(servicesCache).catch(() => []);
   for (const file of files) {
     if (!file.endsWith('.json')) continue;
-    try {
-      const record = JSON.parse(await fsp.readFile(path.join(servicesCache, file), 'utf8'));
-      for (const media of record?.payload?.media || []) keepMedia.add(String(media.id));
-      for (const font of record?.payload?.fonts || []) keepFonts.add(String(font.id));
-    } catch {
-      // A corrupt record cannot protect anything; leave its files alone this time.
-      return;
-    }
+    // An unreadable record (null) can't say what it uses, so nothing is deleted this time.
+    records.push(await fsp.readFile(path.join(servicesCache, file), 'utf8').then(JSON.parse).catch(() => null));
   }
-  for (const [root, keep] of [[mediaCache, keepMedia], [fontsCache, keepFonts]]) {
-    const entries = await fsp.readdir(root).catch(() => []);
-    for (const entry of entries) {
-      if (!keep.has(entry)) await fsp.rm(path.join(root, entry), { recursive: true, force: true });
-    }
+  const unused = core.unusedCacheEntries(
+    records,
+    await fsp.readdir(mediaCache).catch(() => []),
+    await fsp.readdir(fontsCache).catch(() => []),
+  );
+  for (const [root, entries] of [[mediaCache, unused.media], [fontsCache, unused.fonts]]) {
+    for (const entry of entries) await fsp.rm(path.join(root, entry), { recursive: true, force: true });
   }
 }
 
@@ -1660,20 +1562,16 @@ function recordingFinish(id) {
 async function recordingList() {
   ensureRecordingsDir();
   const entries = await fsp.readdir(recordingsDir()).catch(() => []);
-  const pending = [];
-  for (const entry of entries) {
-    if (!entry.endsWith('.webm')) continue;
-    const file = path.join(recordingsDir(), entry);
-    if (!existsSync(`${file}.pending`)) continue;
-    const id = entry.replace(/\.webm$/, '');
-    if (activeRecordings.has(id)) continue;
-    pending.push({ id, file, size: statSync(file).size, createdAt: statSync(file).mtime.toISOString() });
-  }
+  const pending = core.pendingRecordings(entries, new Set(activeRecordings.keys())).map((id) => {
+    const file = path.join(recordingsDir(), `${id}.webm`);
+    const stats = statSync(file);
+    return { id, file, size: stats.size, createdAt: stats.mtime.toISOString() };
+  });
   return pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 async function recordingUpload({ serverUrl, token, id }) {
-  const file = path.join(recordingsDir(), `${String(id).replace(/[^\w.-]/g, '')}.webm`);
+  const file = path.join(recordingsDir(), core.recordingFileName(id));
   if (!existsSync(file)) throw new Error('That recording is no longer on this computer.');
   if (!token) throw new Error('Sign in to upload the recording.');
   const base = normalizeServer(serverUrl);

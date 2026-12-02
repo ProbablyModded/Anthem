@@ -116,7 +116,7 @@ Still to do:
 
 - [ ] Rebuild and run the presenter on the booth PC with two projectors: unplug/replug, crash-reload, video sound, Black over a quick screen, recording upload.
 - [x] Commit the November presenter changes to git (pushed to ProbablyModded/Anthem main).
-- [ ] Automated tests for the presenter main process (output reconcile, live-state restore, recording files, sync cache). There are no presenter tests today; `npm test` covers shared and server code only.
+- [x] Automated tests for the presenter main process (2026-12-02): the main process's decisions live in `apps/presenter/electron/presenter-core.cjs` (output reconcile on plug/unplug, crash and settings changes; operator window rescue; offline cache links and pruning; atomic writes; pending sermon recordings; OSC encoding) and run in `npm test`. Live-state restore after a renderer reload is still checked by hand.
 - [ ] Android TV signage app: reliable reconnect after network loss and start on boot.
 
 ## Milestone 3 — Content and migration
