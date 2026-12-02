@@ -23,6 +23,22 @@ interface ServiceTemplateSummary {
   createdAt: string;
 }
 
+/** Services the editor saved on this device for offline use (see ServiceEditor's offline cache). */
+function savedServices(): Service[] {
+  const result: Service[] = [];
+  try {
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (!key?.startsWith('anthem.offline.service.')) continue;
+      const parsed = JSON.parse(localStorage.getItem(key) ?? 'null') as { service?: Service } | null;
+      if (parsed?.service?.id) result.push(parsed.service);
+    }
+  } catch {
+    return [];
+  }
+  return result;
+}
+
 export function Dashboard() {
   const { user } = useAuth();
   const { notify } = useToast();
@@ -49,7 +65,12 @@ export function Dashboard() {
         setStats(statData.stats);
         setTemplates(templateData.templates);
       })
-      .catch((error) => notify(error.message, 'error'))
+      .catch((error) => {
+        // Offline: list the services saved on this device by the editor (they open from there).
+        const saved = savedServices();
+        if (saved.length > 0) setServices(saved);
+        else notify(error.message, 'error');
+      })
       .finally(() => setLoading(false));
   }, [notify]);
 

@@ -141,7 +141,7 @@ Still open: Android TV wrapper reconnect/boot reliability, and automated tests f
 | Output watchdog/supervisor beyond renderer reload | ChurchPresenter, ProPresenter | **Done:** presenter checks every five seconds and rebuilds crashed/unresponsive output or stage windows | Done |
 | Signed installers, auto-update, rollback | Commercial tools | **Blocked:** unsigned NSIS installer works; signing/auto-update need a code-signing certificate and release host | Blocked (external) |
 | Crash diagnostics/log bundle, auto-send diagnostics | Commercial tools | **Done / partial:** server diagnostics JSON download, presenter crash/unhandled-rejection log, copy-diagnostics button, and server monitoring. No automatic upload by design. | Done / partial |
-| Offline web editing | Proclaim desktop workflow | **Done / partial:** an open service caches locally, edits while the server is unreachable, and syncs the queued draft on reconnect; a cold browser reload still needs the server | Done / partial |
+| Offline web editing | Proclaim desktop workflow | **Done:** an open service caches locally, edits while the server is unreachable, and syncs the queued draft on reconnect. A service worker keeps the app on the device, so a cold reload while the server is down still opens (signed in as the last user, with services saved on the device listed on the home page). Browsers only allow this on HTTPS or localhost. | Done |
 
 ## Recently completed priority additions
 

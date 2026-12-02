@@ -48,6 +48,15 @@ function DevAnnotateOverlay() {
   );
 }
 
+// Offline: a service worker keeps the app itself on this device so it opens again while the
+// server is unreachable (see public/sw.js). Release builds only, in a browser (Anthem Presenter
+// has its own offline copy), and only where browsers allow it (HTTPS or localhost).
+if (import.meta.env.PROD && 'serviceWorker' in navigator && window.isSecureContext && !('anthemPresenter' in window)) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+  });
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

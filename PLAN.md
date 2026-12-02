@@ -154,7 +154,7 @@ Still to do:
 - [x] ProRes/HEVC input, alpha WebM output, and chroma keying.
 - [x] Booth sermon recording, podcast RSS publishing, and feed sharing.
 - [x] OSC lighting cues from the presenter.
-- [x] Mobile editor tabs and offline draft sync.
+- [x] Mobile editor tabs and offline draft sync. Cold reload offline (2026-12-02): a service worker (`apps/web/public/sw.js`) keeps the app shell, built assets, thumbnails and fonts; sign-in falls back to the last user when the server can't be reached (not on a 401); the home page lists services saved on the device. Needs HTTPS or localhost.
 - [x] Server-to-server cloud sync for published services and media.
 - [x] Real-time presence and live item updates between editors.
 - [x] Cue-style Presentation mode and in-app Service Editor mode in the Windows presenter.

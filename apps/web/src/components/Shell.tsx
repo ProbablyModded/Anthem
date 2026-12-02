@@ -21,7 +21,7 @@ import { useAuth } from '../auth';
 import { api } from '../api';
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { user, logout } = useAuth();
+  const { user, logout, offline } = useAuth();
   const navigate = useNavigate();
   const [churchName, setChurchName] = useState('Anthem Church');
   const [notifications, setNotifications] = useState<
@@ -177,7 +177,14 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       </aside>
 
-      <main className="app-main">{children}</main>
+      <main className="app-main">
+        {offline ? (
+          <div className="offline-banner app-offline-banner" role="status">
+            The Anthem server can’t be reached. Services opened on this device before still open, and your edits sync when the server is back.
+          </div>
+        ) : null}
+        {children}
+      </main>
     </div>
   );
 }
