@@ -1,0 +1,60 @@
+name: Build Microsoft Store packages
+
+on:
+  push:
+    branches:
+      - codex/store-package-build-20261202
+    paths:
+      - .github/workflows/store-package-build.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install FFmpeg
+        run: choco install ffmpeg --yes --no-progress
+
+      - name: Install root dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Install desktop app dependencies
+        run: |
+          npm --prefix apps/presenter install --no-audit --no-fund
+          npm --prefix apps/server-windows install --no-audit --no-fund
+
+      - name: Build Anthem Presenter package
+        run: npm run package:store:presenter
+        env:
+          ANTHEM_PRESENTER_IDENTITY_NAME: 34947lowater.AnthemPresenter
+          ANTHEM_STORE_PUBLISHER: CN=2AE3C5CE-5545-46F9-883C-CC21C92EAFCA
+          ANTHEM_STORE_PUBLISHER_DISPLAY_NAME: lowatergang
+
+      - name: Build Anthem Server package
+        run: npm run package:store:server
+        env:
+          ANTHEM_SERVER_IDENTITY_NAME: 34947lowater.AnthemServer
+          ANTHEM_STORE_PUBLISHER: CN=2AE3C5CE-5545-46F9-883C-CC21C92EAFCA
+          ANTHEM_STORE_PUBLISHER_DISPLAY_NAME: lowatergang
+
+      - name: Upload unsigned Store packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: anthem-store-appx
+          path: |
+            apps/presenter/release/*.appx
+            apps/server-windows/release/*.appx
+          if-no-files-found: error
+          retention-days: 14
