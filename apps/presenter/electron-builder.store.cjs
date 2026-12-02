@@ -18,6 +18,7 @@ if (process.platform !== 'win32') {
 
 module.exports = {
   ...build,
+  electronVersion: require('electron/package.json').version,
   win: {
     ...build.win,
     target: ['appx'],
