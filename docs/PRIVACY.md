@@ -1,7 +1,5 @@
 # Anthem privacy policy
 
-> Draft for review. Nick must confirm this policy before its URL is used in a Microsoft Store listing.
-
 Last updated: December 2, 2026
 
 Anthem is self-hosted. Anthem Server runs on your church's own computer, and Anthem Presenter connects only to the Anthem Server your church sets up. The Anthem project does not run any servers, does not collect analytics or telemetry, and never receives your data.
