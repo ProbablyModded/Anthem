@@ -8,7 +8,7 @@ in the background and opens Anthem in your browser.
 - **Tray menu:**
   - Open Anthem
   - Stop / Start / Restart server
-  - Start when I sign in to Windows (on by default)
+  - Start with Windows (a tray checkbox in the NSIS installer, or Windows Startup settings in the Store build)
   - Open data folder
   - Open server log
   - Quit
@@ -45,3 +45,9 @@ Install it per-user into a temporary folder **without shortcuts**, test it, then
 - The silent uninstall removes the shortcut and the uninstall entry. Check that nothing named "Anthem Server" is left in either Start Menu folder.
 - Don't delete a test folder without running its uninstaller, or its Start Menu shortcut is left pointing at nothing.
 - Before launching the test copy, set `ANTHEM_DATA_DIR` and `ANTHEM_SERVER_PORT` so it doesn't use `%ProgramData%\Anthem` or port 3000.
+
+## Microsoft Store
+
+Anthem Server and Anthem Presenter Store releases are being prepared. On the first Store launch, Anthem Server opens its setup page in the browser. Later starts stay in the tray and show a notification; click the tray icon to open Anthem. The PC must stay signed in while other computers use the server. If Windows Firewall asks on first start, choose **Allow** so devices on the church network can connect. FFmpeg remains a separate install: `winget install Gyan.FFmpeg`.
+
+The Store and NSIS versions share `%ProgramData%\Anthem` and port 3000. Install and run only one Anthem Server build at a time.

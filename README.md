@@ -170,3 +170,7 @@ Administrators can download a consistent zip from **Settings â†’ Self-hosting â†
 ## Open source
 
 Anthem is licensed under the GNU Affero General Public License v3.0. See `LICENSE`.
+
+## Microsoft Store
+
+Anthem Presenter and Anthem Server are being prepared for Microsoft Store distribution. Until the listings are published, Windows installers remain available from [GitHub Releases](https://github.com/ProbablyModded/anthem/releases). The server PC must stay signed in while other computers use Anthem. On the first server launch, allow the Windows Firewall prompt so devices on the church network can connect. FFmpeg is a separate install for video thumbnails and transcoding: `winget install Gyan.FFmpeg`.

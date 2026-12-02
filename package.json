@@ -16,7 +16,9 @@
     "typecheck": "npm --prefix apps/server run typecheck && npm --prefix apps/web run typecheck && npm --prefix packages/shared run typecheck && npm --prefix packages/renderer run typecheck",
     "typecheck:presenter": "npm --prefix apps/presenter run typecheck",
     "package:presenter": "npm --prefix apps/presenter run package",
-    "package:server": "npm --prefix apps/server-windows run package"
+    "package:server": "npm --prefix apps/server-windows run package",
+    "package:store:presenter": "npm --prefix apps/presenter run package:store",
+    "package:store:server": "npm --prefix apps/server-windows run package:store"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",

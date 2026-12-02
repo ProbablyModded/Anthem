@@ -11,22 +11,25 @@ Background on why the Store and not a certificate: see `docs/WINDOWS_SIGNING.md`
 - **Anthem** is free, open-source (AGPL-3.0-only) worship planning and presentation software for churches. Repo: <https://github.com/ProbablyModded/anthem>, default branch `main`. Nick is the only contributor, and commits go straight to `main`.
 - Two Windows desktop apps ship today as unsigned NSIS `.exe` installers on GitHub Releases. Both are Electron 45 apps packaged with electron-builder 26, both are version `0.3.0`, and Node 24+ is required:
   - **Anthem Presenter** (`apps/presenter`): the booth app. It has a control window and projector/stage output windows. It also runs a local LAN web server for stage displays and remotes, and an optional OSC listener on UDP 9000. It caches services and media under Electron's `userData`, and signs in to the church's Anthem server. Includes an embedded CCLI SongSelect window.
-  - **Anthem Server** (`apps/server-windows`): a tray-only app with no window. It starts the Anthem web server on a bundled `node.exe` (`node --import tsx src/index.ts`), listening on `0.0.0.0:3000`. It keeps all data in `%ProgramData%\Anthem` and opens `http://localhost:3000` in the browser. On first run it opens `/setup` and enables "start when I sign in" with `app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] })`.
+  - **Anthem Server** (`apps/server-windows`): a tray-only app with no window. It starts the Anthem web server on a bundled `node.exe` (`node --import tsx src/index.ts`), listening on `0.0.0.0:3000`. It keeps all data in `%ProgramData%\Anthem` and opens `http://localhost:3000` in the browser. On first run, an NSIS install opens `/setup` and enables "start when I sign in" with `app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] })`. Store installs use a packaged startup task instead.
 - Brand: the logo is "layered screens", and the navy background colour is `#0b1020`. Source icons are `apps/presenter/build/icon.png` and `apps/server-windows/build/icon.png`.
 
 ### Repo layout that matters here
 
 ```
-package.json                     root scripts: package:presenter, package:server
-apps/presenter/package.json      electron-builder config under "build"
+package.json                     root scripts: NSIS and Store package commands
+apps/presenter/package.json      NSIS config and Store package script
+apps/presenter/electron-builder.store.cjs  Store AppX config
 apps/presenter/electron/main.cjs Electron main process
-apps/presenter/build/            icon.png, icon.ico
-apps/server-windows/package.json electron-builder config under "build"
+apps/presenter/build/            icon.png, icon.ico; generated appx/ tile assets
+apps/server-windows/package.json NSIS config and Store package script
+apps/server-windows/electron-builder.store.cjs  Store AppX config
 apps/server-windows/electron/main.cjs  tray app
 apps/server-windows/scripts/stage.mjs  lays out server + node.exe in stage/
 apps/server-windows/scripts/after-pack.cjs copies stage/node_modules into the packed app
-apps/server-windows/build/       icon.png, icon.ico, tray.png
-docs/                            put new docs here
+apps/server-windows/build/       icon.png, icon.ico, tray.png; generated appx/ tile assets
+scripts/generate-appx-assets.ps1 generates Store tile PNGs from both icons
+docs/                            build instructions, submission checklist, privacy policy
 ```
 
 ### Build commands (run on Windows, from the repo root)
@@ -35,8 +38,10 @@ docs/                            put new docs here
 npm ci
 npm --prefix apps/presenter install
 npm --prefix apps/server-windows install
-npm run package:presenter   # -> apps/presenter/release/
-npm run package:server      # -> apps/server-windows/release/  (needs ffmpeg on PATH for the stage step)
+npm run package:presenter   # NSIS installer
+npm run package:server      # NSIS installer (needs ffmpeg on PATH for the stage step)
+npm run package:store:presenter # AppX package; needs Partner Center identity values
+npm run package:store:server    # AppX package; needs Partner Center identity values and ffmpeg on PATH
 ```
 
 `.appx`/MSIX packages can only be built on Windows. electron-builder fetches its own `makeappx` tooling.
@@ -53,39 +58,32 @@ npm run package:server      # -> apps/server-windows/release/  (needs ffmpeg on 
    - `Package/Identity/Name` (looks like `12345NickHighland.AnthemPresenter`)
    - `Package/Identity/Publisher` (looks like `CN=1A2B3C4D-....`)
    - `Package/Properties/PublisherDisplayName`
-6. Give those six values to whoever makes the config changes. `Publisher` and `PublisherDisplayName` are the same for both products.
+6. Use the six values as build-time environment variables. `Publisher` and `PublisherDisplayName` are shared by both products. The values stay out of source control; see [MICROSOFT_STORE_BUILD.md](MICROSOFT_STORE_BUILD.md) for the exact variable names and build commands.
 
 ---
 
 ## 3. Code and config changes: Anthem Presenter
 
-### 3.1 Add the appx target
+### 3.1 Store package config
 
-In `apps/presenter/package.json`, under `"build"`, change `win.target` and add an `appx` block. Replace the `<...>` placeholders with the values from section 2.
+The regular Presenter build remains an NSIS installer. The Store AppX target is defined in `apps/presenter/electron-builder.store.cjs`, so it can use the Partner Center identity values without putting placeholders in `package.json` or changing the existing installer.
 
-```jsonc
-"win": {
-  "icon": "build/icon.ico",
-  "target": ["nsis", "appx"]
-},
-"appx": {
-  "identityName": "<Presenter Package/Identity/Name>",
-  "publisher": "<Package/Identity/Publisher, including CN=>",
-  "publisherDisplayName": "<PublisherDisplayName>",
-  "applicationId": "AnthemPresenter",
-  "displayName": "Anthem Presenter",
-  "backgroundColor": "#0b1020",
-  "languages": ["en-US"],
-  "showNameOnTiles": true
-}
+After reserving the Presenter product, set these PowerShell environment variables from Product identity:
+
+```powershell
+$env:ANTHEM_PRESENTER_IDENTITY_NAME = "<Presenter Package/Identity/Name>"
+$env:ANTHEM_STORE_PUBLISHER = "<Package/Identity/Publisher, including CN=>"
+$env:ANTHEM_STORE_PUBLISHER_DISPLAY_NAME = "<PublisherDisplayName>"
+npm run package:store:presenter
 ```
 
-- Do **not** add a certificate for the Store build. Upload it unsigned, and Microsoft signs it.
-- The `version` in `package.json` must be three numbers (`0.3.0`). electron-builder turns it into the four-part MSIX version `0.3.0.0`. Every Store update needs a higher version.
+The Store command generates tile images and writes the unsigned `.appx` to `apps/presenter/release/`. Missing identity values stop the build with a clear error. Do not add a certificate for the Store upload. Microsoft signs packages accepted into the Store.
+
+The version in `package.json` must remain three numbers (for example, `0.3.0`). electron-builder converts it to a four-part package version. Every Store update needs a higher version.
 
 ### 3.2 Tile and logo images
 
-Create `apps/presenter/build/appx/` and add PNGs made from `build/icon.png` on a transparent or `#0b1020` background:
+The Store build script `scripts/generate-appx-assets.ps1` creates these PNGs from each app's `build/icon.png` on a `#0b1020` background. The `package:store` scripts run it before electron-builder, so the generated files appear under each app's `build/appx/` folder before packaging.
 
 | File | Size (px) |
 | --- | --- |
@@ -93,10 +91,8 @@ Create `apps/presenter/build/appx/` and add PNGs made from `build/icon.png` on a
 | `Square44x44Logo.png` | 44×44 |
 | `Square150x150Logo.png` | 150×150 |
 | `Wide310x150Logo.png` | 310×150 |
-| `LargeTile.png` (optional) | 310×310 |
-| `SmallTile.png` (optional) | 71×71 |
-
-If these are missing, electron-builder uses its placeholder art, and certification may fail over that.
+| `LargeTile.png` | 310×310 |
+| `SmallTile.png` | 71×71 |
 
 ### 3.3 Runtime behaviour to check
 
@@ -110,33 +106,22 @@ These behaviours don't need code changes, but they must work in the packaged bui
 
 ## 4. Code and config changes: Anthem Server
 
-### 4.1 Add the appx target with a startup task
+### 4.1 Store package config with a startup task
 
-In `apps/server-windows/package.json`, under `"build"`:
+The regular Server build remains an NSIS installer. Its Store AppX configuration is in `apps/server-windows/electron-builder.store.cjs`. It uses the same shared Publisher values as Presenter and the Server identity name assigned after reserving its product:
 
-```jsonc
-"win": {
-  "icon": "build/icon.ico",
-  "target": ["nsis", "appx"]
-},
-"appx": {
-  "identityName": "<Server Package/Identity/Name>",
-  "publisher": "<Package/Identity/Publisher, including CN=>",
-  "publisherDisplayName": "<PublisherDisplayName>",
-  "applicationId": "AnthemServer",
-  "displayName": "Anthem Server",
-  "backgroundColor": "#0b1020",
-  "languages": ["en-US"],
-  "showNameOnTiles": true,
-  "addAutoLaunchExtension": true
-}
+```powershell
+$env:ANTHEM_SERVER_IDENTITY_NAME = "<Server Package/Identity/Name>"
+$env:ANTHEM_STORE_PUBLISHER = "<Package/Identity/Publisher, including CN=>"
+$env:ANTHEM_STORE_PUBLISHER_DISPLAY_NAME = "<PublisherDisplayName>"
+npm run package:store:server
 ```
 
-`addAutoLaunchExtension: true` makes electron-builder add a `windows.startupTask` extension to `AppxManifest.xml`. After building, open the generated manifest from the `.appx` (rename it to `.zip`, or look in electron-builder's intermediate output folder) and confirm that a `<desktop:StartupTask ... Enabled="true" ...>` element is there. Windows turns a packaged desktop app's startup task on after the user has launched the app once, and the user can switch it off in **Settings → Apps → Startup**.
+The Store command generates the tile images, stages the server and Node.js runtime, then writes the unsigned `.appx` to `apps/server-windows/release/`. Missing identity values stop the build with a clear error. The Server AppX config sets `addAutoLaunchExtension: true`.
 
-`extraResources` (the staged server and `node.exe`) and the `afterPack` hook stay as they are. They apply to the appx target too. Check that `resources/server/node/node.exe` and `resources/server/node_modules` are inside the built package.
+After building, open the generated manifest from the `.appx` (rename it to `.zip`, or look in electron-builder's intermediate output folder) and confirm that a `<desktop:StartupTask ... Enabled="true" ...>` element is there. Windows turns a packaged desktop app's startup task on after the user has launched the app once, and the user can switch it off in **Settings → Apps → Startup**.
 
-Add the same tile images as in 3.2 under `apps/server-windows/build/appx/`.
+`extraResources` (the staged server and `node.exe`) and the `afterPack` hook stay as they are. They apply to the AppX target too. Check that `resources/server/node/node.exe` and `resources/server/node_modules` are inside the built package.
 
 ### 4.2 Make the tray app MSIX-aware (`apps/server-windows/electron/main.cjs`)
 
@@ -206,7 +191,7 @@ Each of these services has its own privacy policy.
 
 ## 6. Build and test locally before submitting
 
-1. **Build:** run `npm run package:presenter` and `npm run package:server`. Each `release/` folder now also contains an `.appx`.
+1. **Build:** set the four environment variables in [MICROSOFT_STORE_BUILD.md](MICROSOFT_STORE_BUILD.md), then run `npm run package:store:presenter` and `npm run package:store:server`. The Store commands generate all tile PNGs before packaging. Each app's `release/` folder contains its `.appx`; the regular `package:presenter` and `package:server` commands still produce NSIS installers.
 2. **Test-sign a copy for local install.** An unsigned `.appx` can't be installed. In PowerShell, make a self-signed certificate whose subject exactly matches the `publisher` value:
 
    ```powershell
@@ -335,12 +320,12 @@ Do this once for each product, in Partner Center, under the product's **Start yo
 
 ## 10. Updates after the first release
 
-- Bump `version` in each app's `package.json`, rebuild, and upload the new `.appx` in a new submission. The Store updates installed copies automatically.
+- Bump `version` in each app's `package.json`, run its `package:store` command, and upload the new `.appx` in a new submission. The Store updates installed copies automatically.
 - Keep the NSIS `.exe` on GitHub Releases for people who don't use the Store. It stays unsigned until SignPath signing is set up (see `docs/WINDOWS_SIGNING.md`).
 
 ## Done when
 
-- [ ] Both `appx` blocks are filled with the real Partner Center identity values and committed to `main`.
+- [ ] Both Store build configs resolve the real Partner Center identity values supplied at build time; no placeholder identities are committed.
 - [ ] Tile images exist for both apps.
 - [ ] The server's `main.cjs` handles `process.windowsStore` (no login item, settings link, quiet auto-start).
 - [ ] `docs/PRIVACY.md` is committed.

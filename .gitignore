@@ -40,5 +40,9 @@ apps/web/public/backgrounds/tv/
 FEATURE_GAPS.7z
 apps/presenter/FlowWorkspace.tsx
 
+# Generated Microsoft Store tile assets
+apps/presenter/build/appx/
+apps/server-windows/build/appx/
+
 # Windows server installer staging
 apps/server-windows/stage/

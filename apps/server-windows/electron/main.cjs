@@ -13,13 +13,14 @@ const settingsFile = path.join(dataDir, 'server-settings.json');
 const serverRoot = app.isPackaged ? path.join(process.resourcesPath, 'server') : path.join(__dirname, '..', 'stage');
 const nodeExe = path.join(serverRoot, 'node', process.platform === 'win32' ? 'node.exe' : 'node');
 const startedHidden = process.argv.includes('--hidden');
+const isStore = process.windowsStore === true;
 
 let tray = null;
 let child = null;
 let status = 'stopped'; // stopped | starting | running | error
 let stopping = false;
 let restarts = 0;
-let openWhenReady = !startedHidden;
+let openWhenReady = isStore ? !readSettings().storeFirstRunDone : !startedHidden;
 let logStream = null;
 
 function readSettings() {
@@ -143,9 +144,17 @@ async function waitUntilReady() {
       if (response.ok) {
         restarts = 0;
         setStatus('running');
-        // Not set up yet: always open the setup page (also when started hidden at sign-in).
         const firstRun = Boolean(setupCode());
-        if (openWhenReady || firstRun) {
+        if (isStore) {
+          const storeFirstRun = !readSettings().storeFirstRunDone;
+          if (storeFirstRun) writeSettings({ storeFirstRunDone: true });
+          if (openWhenReady || storeFirstRun) {
+            openWhenReady = false;
+            void shell.openExternal(firstRun ? `${url()}/setup` : url());
+          } else {
+            notify('Anthem Server', 'Anthem Server is running. Click the tray icon to open Anthem.');
+          }
+        } else if (openWhenReady || firstRun) {
           openWhenReady = false;
           void shell.openExternal(firstRun ? `${url()}/setup` : url());
         }
@@ -198,7 +207,7 @@ function statusLabel() {
 
 function refreshTray() {
   if (!tray) return;
-  const loginEnabled = app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin;
+  const loginEnabled = !isStore && app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin;
   tray.setToolTip(`Anthem Server: ${statusLabel()}`);
   tray.setContextMenu(
     Menu.buildFromTemplate([
@@ -211,15 +220,17 @@ function refreshTray() {
         : { label: 'Start server', click: () => { restarts = 0; startServer(); } },
       { label: 'Restart server', enabled: Boolean(child), click: async () => { await stopServer(); restarts = 0; startServer(); } },
       { type: 'separator' },
-      {
-        label: 'Start when I sign in to Windows',
-        type: 'checkbox',
-        checked: loginEnabled,
-        click: (item) => {
-          app.setLoginItemSettings({ openAtLogin: item.checked, args: ['--hidden'] });
-          refreshTray();
-        },
-      },
+      isStore
+        ? { label: 'Start with Windows settings…', click: () => void shell.openExternal('ms-settings:startupapps') }
+        : {
+            label: 'Start when I sign in to Windows',
+            type: 'checkbox',
+            checked: loginEnabled,
+            click: (item) => {
+              app.setLoginItemSettings({ openAtLogin: item.checked, args: ['--hidden'] });
+              refreshTray();
+            },
+          },
       { label: 'Open data folder', click: () => void shell.openPath(dataDir) },
       { label: 'Open server log', click: () => void shell.openPath(path.join(logDir, 'server.log')) },
       { type: 'separator' },
@@ -244,9 +255,9 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     app.setAppUserModelId('app.anthem.server');
-    // First run: start with Windows by default (the tray menu can turn it off).
+    // NSIS builds use a Run key; Store builds use their packaged startup task.
     const settings = readSettings();
-    if (!settings.loginItemConfigured && app.isPackaged) {
+    if (!isStore && !settings.loginItemConfigured && app.isPackaged) {
       app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
       writeSettings({ loginItemConfigured: true });
     }

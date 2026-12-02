@@ -12,7 +12,8 @@
     "start": "electron .",
     "typecheck": "tsc --noEmit",
     "package": "npm run build && electron-builder",
-    "build:editor": "node scripts/build-editor.mjs"
+    "build:editor": "node scripts/build-editor.mjs",
+    "package:store": "powershell -NoProfile -ExecutionPolicy Bypass -File ../../scripts/generate-appx-assets.ps1 && npm run build && electron-builder --config electron-builder.store.cjs --win appx"
   },
   "dependencies": {
     "@types/qrcode": "^1.5.6",

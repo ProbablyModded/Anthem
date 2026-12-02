@@ -8,7 +8,8 @@
   "scripts": {
     "stage": "node scripts/stage.mjs",
     "start": "electron .",
-    "package": "node scripts/stage.mjs && electron-builder"
+    "package": "node scripts/stage.mjs && electron-builder",
+    "package:store": "powershell -NoProfile -ExecutionPolicy Bypass -File ../../scripts/generate-appx-assets.ps1 && node scripts/stage.mjs && electron-builder --config electron-builder.store.cjs --win appx"
   },
   "devDependencies": {
     "electron": "^45.3.4",
