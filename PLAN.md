@@ -125,7 +125,7 @@ Still to do:
 - [x] Drag-and-drop church arrangement builder with repeated sections and default/grouped presets.
 - [x] Bible importer for nested/array JSON, simple XML, meta XML, and Zefania-style XML; reference parser; full-text search.
 - [x] Bible lookup and “add passage to service” in the service editor.
-- [ ] API.Bible integration with the church's own key and additional licensed formats.
+- [x] API.Bible integration with the church's own key (2026-12-02): an administrator saves the key on the Bible page (checked with API.Bible first; or set `API_BIBLE_KEY`), editors add translations from the key's plan, and lookup, chapters, search and add-to-service work as for imported Bibles. Verses are fetched live (cached in memory for 15 minutes, never stored), each view is reported to API.Bible's Fair Use system, and the key never reaches the browser. Additional licensed file formats are still open.
 - [x] CCLI fields, copyright footer, usage report/export.
 - [x] PowerPoint/PDF import for sermon slides (PPTX text, PDF images; full visual fidelity needs a native converter).
 - [ ] SongSelect import where the church has a license (blocked on partner API credentials).

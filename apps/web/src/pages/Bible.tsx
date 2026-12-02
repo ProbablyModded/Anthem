@@ -5,6 +5,7 @@ import { api } from '../api';
 import { PageHeader } from '../components/Shell';
 import { EmptyState, Field, Spinner, useToast } from '../components/ui';
 import { useAuth } from '../auth';
+import { ApiBiblePanel } from '../components/ApiBiblePanel';
 
 interface SearchResponse {
   query: string;
@@ -250,13 +251,25 @@ export function Bible() {
                   <div>
                     <strong>{translation.name}</strong>
                     <span>
-                      {translation.abbreviation} · {translation.language} · {translation.verseCount.toLocaleString()} verses
+                      {translation.abbreviation} · {translation.language} ·{' '}
+                      {translation.provider === 'api.bible' ? 'API.Bible' : `${translation.verseCount.toLocaleString()} verses`}
                     </span>
                   </div>
                 </button>
               ))}
             </div>
           )}
+
+          {canEdit ? (
+            <ApiBiblePanel
+              isAdmin={user?.role === 'admin'}
+              translations={translations}
+              onAdded={(translation) => {
+                setTranslations((current) => (current.some((entry) => entry.id === translation.id) ? current : [...current, translation]));
+                setSelectedId(translation.id);
+              }}
+            />
+          ) : null}
 
           {importSummary ? (
             <div className="bible-import-summary">

@@ -61,7 +61,7 @@ Still open: Android TV wrapper reconnect/boot reliability, and automated tests f
 | Gap | Seen in | Anthem today | Priority |
 |---|---|---|---|
 | Built-in Bible translations, reference parser, search | ProPresenter, EasyWorship, OpenLP, Quelea, FreeShow | **Done:** import, reference lookup, full-text search | Done |
-| Bible import formats and API.Bible / licensed translations, `.xml` import | FreeShow, OpenLP, Quelea | **Done:** nested/array JSON, simple XML, meta XML, Zefania-style XML; API.Bible not yet | Done / partial |
+| Bible import formats and API.Bible / licensed translations, `.xml` import | FreeShow, OpenLP, Quelea | **Done:** nested/array JSON, simple XML, meta XML, Zefania-style XML, and API.Bible lookups with the church's own key | Done |
 | SongSelect / CCLI import | EasyWorship, ProPresenter, Quelea | **External:** requires licensed SongSelect/CCLI API credentials; the CCLI report/CSV and copyright footer are built | Blocked (external) |
 | CCLI copyright footer and usage reporting | EasyWorship, ProPresenter | **Done:** copyright/CCLI footer on song slides, publish-time usage log, date-ranged report and CSV export in Settings | Done |
 | ProPresenter song import | FreeShow, ProPresenter | **Done:** ProPresenter 4/5/6 XML and 7 `.pro`, with groups and arrangements | Done |

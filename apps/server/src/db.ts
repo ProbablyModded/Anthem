@@ -485,6 +485,14 @@ function migrate(): void {
       PRAGMA user_version = 22;
     `);
   }
+
+  if (version < 23) {
+    // Bible translations looked up live from API.Bible (its Bible id; '' for imported files).
+    db.exec(`
+      ALTER TABLE bible_translations ADD COLUMN remote_id TEXT NOT NULL DEFAULT '';
+      PRAGMA user_version = 23;
+    `);
+  }
 }
 
 migrate();

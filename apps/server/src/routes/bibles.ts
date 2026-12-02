@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
 import type { BiblePassage, BibleTranslation, BibleVerse } from '@anthem/shared';
-import { parseReference } from '@anthem/shared';
-import { db, transaction } from '../db.js';
+import { BIBLE_BOOKS, parseReference } from '@anthem/shared';
+import { db, settings, transaction } from '../db.js';
+import { ApiBibleError, apiBibleKey, apiBiblePassage, apiBibleSearch, getApiBible, listApiBibles } from '../api-bible.js';
 import { requireAuth, requireRole } from '../auth.js';
 import { parseBibleFile } from '../bible-import.js';
 
@@ -16,7 +17,15 @@ function toTranslation(row: Record<string, unknown>): BibleTranslation {
     sourceFilename: String(row.source_filename ?? ''),
     verseCount: Number(row.verse_count ?? 0),
     createdAt: String(row.created_at),
+    provider: row.remote_id ? 'api.bible' : 'file',
   };
+}
+
+const remoteId = (row: Record<string, unknown>) => String(row.remote_id ?? '');
+
+function sendApiBibleError(reply: { code: (status: number) => { send: (body: unknown) => unknown } }, error: unknown) {
+  if (error instanceof ApiBibleError) return reply.code(error.status).send({ error: error.message });
+  throw error;
 }
 
 function toVerse(row: Record<string, unknown>): BibleVerse {
@@ -36,6 +45,57 @@ function translationRow(id: string): Record<string, unknown> | undefined {
 }
 
 export const bibleRoutes: FastifyPluginAsync = async (app) => {
+  // ---------- API.Bible ----------
+  app.get('/api/bibles/apibible', { preHandler: requireRole('admin', 'editor') }, async () => {
+    const key = apiBibleKey();
+    return { configured: Boolean(key), fromEnvironment: Boolean(process.env.API_BIBLE_KEY), keyHint: key ? `…${key.slice(-4)}` : '' };
+  });
+
+  app.put('/api/bibles/apibible', { preHandler: requireRole('admin') }, async (request, reply) => {
+    const body = (request.body ?? {}) as { key?: unknown };
+    const key = typeof body.key === 'string' ? body.key.trim().slice(0, 200) : '';
+    if (key) {
+      // Checked before saving, so a typo doesn't get stored.
+      try {
+        await listApiBibles('eng', key);
+      } catch (error) {
+        return sendApiBibleError(reply, error);
+      }
+    }
+    settings.set('apiBibleKey', key);
+    return { configured: Boolean(apiBibleKey()), keyHint: key ? `…${key.slice(-4)}` : '' };
+  });
+
+  app.get('/api/bibles/apibible/available', { preHandler: requireRole('admin', 'editor') }, async (request, reply) => {
+    const query = request.query as { language?: string };
+    const language = typeof query.language === 'string' && /^[a-z]{3}$/.test(query.language) ? query.language : '';
+    try {
+      return { bibles: await listApiBibles(language) };
+    } catch (error) {
+      return sendApiBibleError(reply, error);
+    }
+  });
+
+  app.post('/api/bibles/apibible/add', { preHandler: requireRole('admin', 'editor') }, async (request, reply) => {
+    const body = (request.body ?? {}) as { bibleId?: unknown };
+    const bibleId = typeof body.bibleId === 'string' ? body.bibleId.trim().slice(0, 80) : '';
+    if (!/^[\w-]+$/.test(bibleId)) return reply.code(400).send({ error: 'Choose a Bible from the list.' });
+    const existing = db.prepare('SELECT * FROM bible_translations WHERE remote_id = ?').get(bibleId) as Record<string, unknown> | undefined;
+    if (existing) return { translation: toTranslation(existing) };
+    let bible;
+    try {
+      bible = await getApiBible(bibleId);
+    } catch (error) {
+      return sendApiBibleError(reply, error);
+    }
+    const id = randomUUID();
+    db.prepare(
+      `INSERT INTO bible_translations (id, name, abbreviation, language, copyright, source_filename, verse_count, created_by, created_at, remote_id)
+       VALUES (?, ?, ?, ?, ?, 'API.Bible', 0, ?, ?, ?)`,
+    ).run(id, bible.name.slice(0, 200), (bible.abbreviation || bible.name).slice(0, 20), bible.language.slice(0, 60) || 'English', bible.copyright.slice(0, 2000), request.user!.id, new Date().toISOString(), bibleId);
+    return reply.code(201).send({ translation: toTranslation(translationRow(id)!) });
+  });
+
   app.get('/api/bibles', { preHandler: requireAuth }, async () => {
     const rows = db
       .prepare('SELECT * FROM bible_translations ORDER BY name COLLATE NOCASE, abbreviation COLLATE NOCASE')
@@ -163,6 +223,17 @@ export const bibleRoutes: FastifyPluginAsync = async (app) => {
       });
     }
 
+    if (remoteId(row)) {
+      try {
+        const verses = await apiBiblePassage(remoteId(row), parsed);
+        if (verses.length === 0) return reply.code(404).send({ error: `No verses found for ${parsed.reference} in this translation.` });
+        const passage: BiblePassage = { translation: toTranslation(row), reference: parsed.reference, verses, text: verses.map((verse) => verse.text).join('\n') };
+        return { passage };
+      } catch (error) {
+        return sendApiBibleError(reply, error);
+      }
+    }
+
     let rows: Record<string, unknown>[];
     if (parsed.startVerse === undefined) {
       rows = db
@@ -206,6 +277,13 @@ export const bibleRoutes: FastifyPluginAsync = async (app) => {
     const text = typeof query.q === 'string' ? query.q.trim() : '';
     if (text.length < 2) return reply.code(400).send({ error: 'Search for at least two characters.' });
     const limit = Math.min(200, Math.max(1, Number(query.limit ?? 50) || 50));
+    if (remoteId(row)) {
+      try {
+        return { query: text, translation: toTranslation(row), verses: await apiBibleSearch(remoteId(row), text, Math.min(limit, 100)) };
+      } catch (error) {
+        return sendApiBibleError(reply, error);
+      }
+    }
 
     const rows = db
       .prepare(
@@ -224,7 +302,12 @@ export const bibleRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/api/bibles/:id/books', { preHandler: requireAuth }, async (request, reply) => {
     const { id } = request.params as { id: string };
-    if (!translationRow(id)) return reply.code(404).send({ error: 'Bible translation not found.' });
+    const row = translationRow(id);
+    if (!row) return reply.code(404).send({ error: 'Bible translation not found.' });
+    if (remoteId(row)) {
+      // The standard 66 books (chapter counts aren't known without asking API.Bible per book).
+      return { books: BIBLE_BOOKS.map((book) => ({ id: book.id, name: book.name, testament: book.testament, order: book.order, chapters: 0 })) };
+    }
     const rows = db
       .prepare(
         `SELECT book_id, book_name, testament, book_order, MAX(chapter) AS chapters

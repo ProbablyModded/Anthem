@@ -28,7 +28,7 @@ interface CallOptions {
   form?: FormData;
 }
 
-export async function startTestServer(options: { dataDir?: string; adminEmail?: string; adminPassword?: string } = {}): Promise<TestServer> {
+export async function startTestServer(options: { dataDir?: string; adminEmail?: string; adminPassword?: string; env?: Record<string, string> } = {}): Promise<TestServer> {
   const port = 3900 + Math.floor(Math.random() * 2000);
   const base = `http://127.0.0.1:${port}`;
   const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'anthem-it-'));
@@ -47,6 +47,7 @@ export async function startTestServer(options: { dataDir?: string; adminEmail?: 
         PUBLIC_URL: base,
         ANTHEM_ADMIN_EMAIL: adminEmail,
         ANTHEM_ADMIN_PASSWORD: adminPassword,
+        ...options.env,
       },
       stdio: 'ignore',
     });

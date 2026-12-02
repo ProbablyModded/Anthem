@@ -163,6 +163,8 @@ export interface BibleTranslation {
   sourceFilename: string;
   verseCount: number;
   createdAt: string;
+  /** 'api.bible' for a translation looked up live with the church's API.Bible key. */
+  provider?: 'file' | 'api.bible';
 }
 
 export interface BibleVerse {
