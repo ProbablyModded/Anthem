@@ -1,6 +1,8 @@
 # Windows code signing plan (free)
 
 Status: plan only, nothing applied yet. Researched 2 December 2026.
+Step-by-step Store work order: [MICROSOFT_STORE_SUBMISSION.md](MICROSOFT_STORE_SUBMISSION.md).
+
 Scope: Anthem Presenter (`apps/presenter`). Anthem Server (`apps/server-windows`) is covered in [Anthem Server on the Store](#anthem-server-on-the-store).
 
 ## Where we are today
@@ -139,7 +141,7 @@ Other facts to know:
 | Running a background server | Allowed. Electron apps run as full-trust desktop apps (`runFullTrust`), so spawning the bundled `node.exe` and listening on port 3000 works | None |
 | Firewall | Same as now. Windows asks the first time `node.exe` listens, and other PCs can only connect after the user allows it. A packaged app can't add firewall rules silently | In the Store description, say to click **Allow** on the firewall prompt |
 | Start at sign-in | `setLoginItemSettings` writes a registry Run key, which doesn't work from a package. MSIX uses a declared **startup task** instead, which the user controls in **Settings → Apps → Startup** | Set `"addAutoLaunchExtension": true` in the `appx` block. When `process.windowsStore` is true, hide the tray menu's "Start when I sign in" item or point it to that Settings page. A startup task can't pass `--hidden`, so don't open the browser on automatic starts |
-| Start on by default | Microsoft enables a desktop app's startup task after the user has launched the app once. Store reviewers may still question auto-start the user didn't choose | Ask on first run ("Start Anthem Server when you sign in?") rather than switching it on silently |
+| Start on by default | Windows enables a packaged desktop app's startup task after the user has launched it once, and the user can switch it off in Settings | Keep it on by default, and show a first-run notification that says how to turn it off |
 | Data in `%ProgramData%\Anthem` | Full-trust apps can still write there. (Only `%AppData%` writes are redirected into the package.) The data survives uninstall, as it does now, and the NSIS and Store versions share it | Test it. Don't run both versions at once, because they would fight over port 3000 and the same database |
 | Install folder | Read-only. `tsx` writes its cache to the temp folder, so that's fine | Check nothing writes under `resources/server` |
 | Windows service | MSIX can't install a classic Windows service for Store apps. Anthem doesn't use one; it runs while a user is signed in, as now | None. Mention in the docs that the PC must stay signed in |
