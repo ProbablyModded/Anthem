@@ -5,8 +5,6 @@ const fsp = require('node:fs/promises');
 const http = require('node:http');
 const dgram = require('node:dgram');
 const { createReadStream, existsSync, statSync } = require('node:fs');
-const { Readable } = require('node:stream');
-const { pipeline } = require('node:stream/promises');
 const { randomBytes } = require('node:crypto');
 const os = require('node:os');
 const core = require('./presenter-core.cjs');
@@ -1344,123 +1342,17 @@ async function readCache(serviceId) {
 }
 
 async function syncService({ serverUrl, token, serviceId }) {
-  const base = normalizeServer(serverUrl);
-  const headers = token ? { Authorization: `Bearer ${token}` } : {};
-  const sendProgress = (payload) => {
-    if (controlWindow && !controlWindow.isDestroyed()) controlWindow.webContents.send('sync-progress', payload);
-  };
-
-  sendProgress({ phase: 'snapshot', message: 'Downloading service…' });
-  const snapshotResponse = await fetch(`${base}/api/services/${serviceId}/snapshot`, { headers });
-  if (!snapshotResponse.ok) {
-    const body = await snapshotResponse.text().catch(() => '');
-    throw new Error(body || `Could not load the service (${snapshotResponse.status}).`);
-  }
-  const json = await snapshotResponse.json();
-  const snapshot = json.snapshot;
-  if (!snapshot?.payload) throw new Error('The server returned an empty service snapshot.');
-  const payload = snapshot.payload;
-  const files = {};
-
-  const mediaList = payload.media || [];
-  const failures = [];
-  for (let index = 0; index < mediaList.length; index += 1) {
-    const media = mediaList[index];
-    const dir = path.join(mediaCache, media.id);
-    await fsp.mkdir(dir, { recursive: true });
-    const destination = path.join(dir, media.filename);
-    sendProgress({
-      phase: 'media',
-      message: `Downloading ${media.originalName}`,
-      current: index + 1,
-      total: mediaList.length,
-    });
-
-    if (existsSync(destination) && (!media.size || statSync(destination).size === media.size)) {
-      files[media.id] = media.filename;
-      continue;
-    }
-
-    const temp = `${destination}.part`;
-    let lastError = null;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        const mediaResponse = await fetch(`${base}/api/media/${media.id}/file`, { headers });
-        if (!mediaResponse.ok || !mediaResponse.body) {
-          throw new Error(`server answered ${mediaResponse.status}`);
-        }
-        await pipeline(Readable.fromWeb(mediaResponse.body), fs.createWriteStream(temp));
-        const written = statSync(temp).size;
-        if (media.size && written !== media.size) {
-          throw new Error(`incomplete download (${written} of ${media.size} bytes)`);
-        }
-        await fsp.rename(temp, destination);
-        files[media.id] = media.filename;
-        lastError = null;
-        break;
-      } catch (error) {
-        lastError = error;
-        await fsp.rm(temp, { force: true }).catch(() => undefined);
-        await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
-      }
-    }
-    if (lastError) {
-      failures.push({ id: media.id, name: media.originalName, error: lastError.message || String(lastError) });
-      appendDiagnostic('media-download', `${media.originalName}: ${lastError.message || lastError}`);
-    }
-  }
-
-  const fontFiles = {};
-  const fontList = payload.fonts || [];
-  for (let index = 0; index < fontList.length; index += 1) {
-    const font = fontList[index];
-    const dir = path.join(fontsCache, font.id);
-    await fsp.mkdir(dir, { recursive: true });
-    const destination = path.join(dir, font.filename);
-    sendProgress({
-      phase: 'media',
-      message: `Downloading ${font.name} font`,
-      current: index + 1,
-      total: fontList.length,
-    });
-    if (existsSync(destination)) {
-      fontFiles[font.id] = font.filename;
-      continue;
-    }
-    const temp = `${destination}.part`;
-    try {
-      const fontResponse = await fetch(`${base}/api/fonts/${font.id}/file`, { headers });
-      if (!fontResponse.ok || !fontResponse.body) throw new Error(`server answered ${fontResponse.status}`);
-      await pipeline(Readable.fromWeb(fontResponse.body), fs.createWriteStream(temp));
-      await fsp.rename(temp, destination);
-      fontFiles[font.id] = font.filename;
-    } catch (error) {
-      await fsp.rm(temp, { force: true }).catch(() => undefined);
-      failures.push({ id: font.id, name: `${font.name} font`, error: error.message || String(error) });
-      appendDiagnostic('font-download', `${font.name}: ${error.message || error}`);
-    }
-  }
-
-  if (failures.length > 0) {
-    // Keep the previous good copy of this service when the new version is
-    // incomplete; report exactly which files failed instead of "offline".
-    const names = failures.map((failure) => `${failure.name} (${failure.error})`).join('; ');
-    const error = new Error(`Version ${snapshot.version} could not be prepared. ${failures.length} file(s) failed: ${names}`);
-    error.failures = failures;
-    throw error;
-  }
-
-  const record = {
+  ensureDirs();
+  const record = await core.downloadService({
+    base: normalizeServer(serverUrl),
+    token,
     serviceId,
-    serverUrl: base,
-    cachedAt: new Date().toISOString(),
-    version: snapshot.version,
-    payload,
-    files,
-    fontFiles,
-  };
-  await writeFileAtomic(path.join(servicesCache, `${serviceId}.json`), JSON.stringify(record));
-  sendProgress({ phase: 'done', message: 'Ready for Sunday.', current: mediaList.length, total: mediaList.length });
+    dirs: { servicesDir: servicesCache, mediaDir: mediaCache, fontsDir: fontsCache },
+    onProgress: (payload) => {
+      if (controlWindow && !controlWindow.isDestroyed()) controlWindow.webContents.send('sync-progress', payload);
+    },
+    onDiagnostic: appendDiagnostic,
+  });
   return cachedFor(record);
 }
 

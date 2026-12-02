@@ -43,7 +43,7 @@
 - [x] Unit tests for slide generation, sanitization, Bible reference parsing, Bible import formats, and password hashing (`npm test`).
 - [x] Integration tests for auth, service conflicts, and snapshot integrity (`apps/server/src/integration.test.ts`: a real server on a temporary data folder; setup lock, sign-in, roles, sign-out, stale-save 409, immutable and versioned snapshots, missing-media publish block).
 - [x] Manual end-to-end flow verified: create service → design slides → publish → presenter sync → output + stage, including video background and offline cached load.
-- [ ] Automated end-to-end test for that same flow.
+- [x] Automated end-to-end test for that same flow (2026-12-02): `apps/server/src/end-to-end.test.ts` plans a service (song with chords, image background) on a real server, publishes it, downloads it with the presenter's own download code into an offline cache, checks it with the server stopped, picks up a republish (reusing cached files) and keeps the previous copy when a download fails. Output windows themselves are still checked by hand.
 - [x] Presenter: auto-recover output and stage windows after display hot-plug; renderer crash reload.
 - [x] Presenter: projector alignment/test patterns (grid, focus, color bars).
 - [x] Service flow: Pre-service/Warm-up/Service/Post-service sections, Start flow, countdown, automatic service-time transition, pre/post loops, and Quick Screen.

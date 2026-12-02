@@ -200,7 +200,122 @@ function oscAddress(packet) {
   return packet.subarray(0, end).toString('utf8').trim().toLowerCase();
 }
 
+
+// ---------- Downloading a published service ----------
+
+/** A file name from the server used as a single path segment (no folders, no "..", no "."). */
+function safeFileName(value, fallback) {
+  const name = path.basename(String(value ?? '')).replace(/[<>:"|?*\u0000-\u001f]/g, '_');
+  return name && name !== '.' && name !== '..' ? name : fallback;
+}
+
+/**
+ * Downloads a service's latest published snapshot and every media file and font it uses into the
+ * offline cache, then writes the service record (atomically). Files already complete on disk are
+ * kept. If any file fails, nothing is recorded (the previous good copy stays) and the error lists
+ * exactly which files failed. Returns the record.
+ */
+async function downloadService({ base, token, serviceId, dirs, onProgress = () => {}, onDiagnostic = () => {}, fetchImpl = fetch, retryDelayMs = 500 }) {
+  const { Readable } = require('node:stream');
+  const { pipeline } = require('node:stream/promises');
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+
+  onProgress({ phase: 'snapshot', message: 'Downloading service…' });
+  const snapshotResponse = await fetchImpl(`${base}/api/services/${encodeURIComponent(serviceId)}/snapshot`, { headers });
+  if (!snapshotResponse.ok) {
+    const body = await snapshotResponse.text().catch(() => '');
+    throw new Error(body || `Could not load the service (${snapshotResponse.status}).`);
+  }
+  const json = await snapshotResponse.json();
+  const snapshot = json.snapshot;
+  if (!snapshot?.payload) throw new Error('The server returned an empty service snapshot.');
+  const payload = snapshot.payload;
+  const files = {};
+  const failures = [];
+
+  const mediaList = payload.media || [];
+  for (let index = 0; index < mediaList.length; index += 1) {
+    const media = mediaList[index];
+    const dir = path.join(dirs.mediaDir, safeFileName(media.id, 'media'));
+    await fsp.mkdir(dir, { recursive: true });
+    const filename = safeFileName(media.filename, 'file');
+    const destination = path.join(dir, filename);
+    onProgress({ phase: 'media', message: `Downloading ${media.originalName}`, current: index + 1, total: mediaList.length });
+
+    if (fs.existsSync(destination) && (!media.size || fs.statSync(destination).size === media.size)) {
+      files[media.id] = filename;
+      continue;
+    }
+    const temp = `${destination}.part`;
+    let lastError = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const response = await fetchImpl(`${base}/api/media/${encodeURIComponent(media.id)}/file`, { headers });
+        if (!response.ok || !response.body) throw new Error(`server answered ${response.status}`);
+        await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(temp));
+        const written = fs.statSync(temp).size;
+        if (media.size && written !== media.size) throw new Error(`incomplete download (${written} of ${media.size} bytes)`);
+        await fsp.rename(temp, destination);
+        files[media.id] = filename;
+        lastError = null;
+        break;
+      } catch (error) {
+        lastError = error;
+        await fsp.rm(temp, { force: true }).catch(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs * (attempt + 1)));
+      }
+    }
+    if (lastError) {
+      failures.push({ id: media.id, name: media.originalName, error: lastError.message || String(lastError) });
+      onDiagnostic('media-download', `${media.originalName}: ${lastError.message || lastError}`);
+    }
+  }
+
+  const fontFiles = {};
+  const fontList = payload.fonts || [];
+  for (let index = 0; index < fontList.length; index += 1) {
+    const font = fontList[index];
+    const dir = path.join(dirs.fontsDir, safeFileName(font.id, 'font'));
+    await fsp.mkdir(dir, { recursive: true });
+    const filename = safeFileName(font.filename, 'font');
+    const destination = path.join(dir, filename);
+    onProgress({ phase: 'media', message: `Downloading ${font.name} font`, current: index + 1, total: fontList.length });
+    if (fs.existsSync(destination)) {
+      fontFiles[font.id] = filename;
+      continue;
+    }
+    const temp = `${destination}.part`;
+    try {
+      const response = await fetchImpl(`${base}/api/fonts/${encodeURIComponent(font.id)}/file`, { headers });
+      if (!response.ok || !response.body) throw new Error(`server answered ${response.status}`);
+      await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(temp));
+      await fsp.rename(temp, destination);
+      fontFiles[font.id] = filename;
+    } catch (error) {
+      await fsp.rm(temp, { force: true }).catch(() => undefined);
+      failures.push({ id: font.id, name: `${font.name} font`, error: error.message || String(error) });
+      onDiagnostic('font-download', `${font.name}: ${error.message || error}`);
+    }
+  }
+
+  if (failures.length > 0) {
+    // Keep the previous good copy of this service when the new version is incomplete; report
+    // exactly which files failed instead of "offline".
+    const names = failures.map((failure) => `${failure.name} (${failure.error})`).join('; ');
+    const error = new Error(`Version ${snapshot.version} could not be prepared. ${failures.length} file(s) failed: ${names}`);
+    error.failures = failures;
+    throw error;
+  }
+
+  const record = { serviceId, serverUrl: base, cachedAt: new Date().toISOString(), version: snapshot.version, payload, files, fontFiles };
+  await writeFileAtomic(path.join(dirs.servicesDir, `${safeFileName(serviceId, 'service')}.json`), JSON.stringify(record));
+  onProgress({ phase: 'done', message: 'Ready for Sunday.', current: mediaList.length, total: mediaList.length });
+  return record;
+}
+
 module.exports = {
+  downloadService,
+  safeFileName,
   planOutputs,
   displayForBounds,
   rescueDisplay,

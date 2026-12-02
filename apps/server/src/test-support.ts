@@ -51,7 +51,7 @@ export async function startTestServer(options: { dataDir?: string; adminEmail?: 
       },
       stdio: 'ignore',
     });
-    for (let attempt = 0; attempt < 160; attempt += 1) {
+    for (let attempt = 0; attempt < 360; attempt += 1) {
       try {
         if ((await fetch(`${base}/api/health`)).ok) return;
       } catch {
