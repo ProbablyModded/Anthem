@@ -1,3 +1,4 @@
+import { PersonAvatar } from '../components/PersonAvatar';
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { ChevronLeft, ChevronRight, Copy, Plus, Trash2 } from 'lucide-react';
 import type { MediaKind, Slide } from '@anthem/shared';
@@ -34,7 +35,10 @@ export function Filmstrip({
   resolveMedia,
   resolveMediaKind,
   onSlideContextMenu,
+  people,
 }: {
+  /** Other editors on each slide (by slide id), shown as avatars on the thumbnail. */
+  people?: Record<string, Array<{ id: string; name: string }>>;
   slides: Slide[];
   /** Per slide: 'cue' starts a new background, 'inherited' carries the current one. */
   backgroundCues?: Array<'cue' | 'inherited' | null>;
@@ -161,6 +165,13 @@ export function Filmstrip({
                   resolveMedia={resolveMedia}
                   resolveMediaKind={resolveMediaKind}
                 />
+                {people?.[slide.id]?.length ? (
+                  <span className="filmstrip-people">
+                    {people[slide.id]!.slice(0, 3).map((person) => (
+                      <PersonAvatar key={person.id} id={person.id} name={person.name} size={18} title={`${person.name} is on this slide`} />
+                    ))}
+                  </span>
+                ) : null}
                 {cue === 'inherited' ? (
                   <span className="bg-tag inherited" title="Background carried over from an earlier slide">↳ BG</span>
                 ) : cue === 'cue' ? (

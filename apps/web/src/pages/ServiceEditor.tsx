@@ -82,6 +82,8 @@ import {
   createTextElement,
   getTheme,
   newId,
+  mergeServiceItem,
+  personColor,
   reflowScriptureSlides,
   resolveSlideBackgrounds,
   slideInheritsBackground,
@@ -116,6 +118,7 @@ import {
 import { api, ApiError, formatDate, formatDateTime, mediaFileUrl, mediaThumbUrl, uploadMedia, withBuiltInBackgrounds } from '../api';
 import { SlideView, backgroundMenuEntries, rememberBackground, useContextMenu, type BackgroundChoice, type ContextMenuEntry } from '@anthem/renderer';
 import { useAuth } from '../auth';
+import { PersonAvatar } from '../components/PersonAvatar';
 import { Field, Modal, Spinner, useToast } from '../components/ui';
 import { SlideCanvas } from '../editor/SlideCanvas';
 import { Inspector } from '../editor/Inspector';
@@ -155,6 +158,12 @@ function slideHasMotion(slide: Slide, kindOf: (mediaId: string) => string | unde
       (element.animation && element.animation.type !== 'none') ||
       (element.type === 'image' && Boolean(element.mediaId) && kindOf(element.mediaId) === 'video'),
   );
+}
+
+interface Collaborator {
+  id: string;
+  name: string;
+  focus?: { itemId: string | null; slideId: string | null; elementIds: string[] };
 }
 
 interface OfflineServiceCache extends ServiceResponse {
@@ -394,7 +403,12 @@ export function ServiceEditor() {
   const [shareBusy, setShareBusy] = useState(false);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [savingTemplate, setSavingTemplate] = useState(false);
-  const [collaborators, setCollaborators] = useState<Array<{ id: string; name: string }>>([]);
+  const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
+  // This tab's presence connection (a person can have the service open in several tabs).
+  const presenceConnection = useMemo(() => newId(), []);
+  // The last version of each item this editor got from the server: the common base when merging
+  // someone else's changes with unsaved ones here.
+  const serverItemsRef = useRef(new Map<string, ServiceItem>());
   const [mobilePanel, setMobilePanel] = useState<'items' | 'canvas' | 'inspector'>('canvas');
   const [leftTab, setLeftTab] = useState<'plan' | 'media'>('plan');
   const [mediaBankSearch, setMediaBankSearch] = useState('');
@@ -523,6 +537,7 @@ export function ServiceEditor() {
     ])
       .then(([serviceData, songData, mediaData]) => {
         const pending = readPendingDrafts(id);
+        serverItemsRef.current = new Map(serviceData.items.map((item) => [item.id, item]));
         let merged = serviceData.items;
         for (const draft of pending) {
           const serverItem = merged.find((item) => item.id === draft.id);
@@ -579,12 +594,12 @@ export function ServiceEditor() {
 
   useEffect(() => {
     if (!id || !user) return;
-    const source = new EventSource(`/api/services/${encodeURIComponent(id)}/presence/events`);
+    const source = new EventSource(`/api/services/${encodeURIComponent(id)}/presence/events?conn=${encodeURIComponent(presenceConnection)}`);
     source.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data) as {
           type?: string;
-          users?: Array<{ id: string; name: string }>;
+          users?: Collaborator[];
           actorId?: string;
           actorName?: string;
           item?: ServiceItem;
@@ -594,13 +609,16 @@ export function ServiceEditor() {
         if (data.type === 'item-update' && data.item && data.actorId !== user.id) {
           const remote = data.item;
           const currentItem = currentItemRef.current;
+          const base = serverItemsRef.current.get(remote.id);
+          const baseTime = base ? new Date(base.updatedAt).getTime() : 0;
+          if (new Date(remote.updatedAt).getTime() >= baseTime) serverItemsRef.current.set(remote.id, remote);
           if (currentItem?.id === remote.id) {
             const localTime = new Date(currentItem.updatedAt).getTime();
             const remoteTime = new Date(remote.updatedAt).getTime();
-            if (dirtyRef.current) {
-              conflictRef.current = true;
-              setSaveState('conflict');
-              notify(`${data.actorName ?? 'Another editor'} saved this item. Reload it to merge your changes.`, 'error');
+            if (dirtyRef.current || savingRef.current) {
+              // Unsaved changes here: fold their edit in (both keep their work); the next save
+              // goes on top of their version.
+              if (remoteTime > localTime) mergeRemoteIntoCurrent(remote, base, data.actorName);
             } else if (remoteTime > localTime) {
               setItems((current) => current.map((entry) => (entry.id === remote.id ? remote : entry)));
               setService((current) =>
@@ -623,6 +641,20 @@ export function ServiceEditor() {
     source.onerror = () => setCollaborators([]);
     return () => source.close();
   }, [id, user?.id]);
+
+  // Tell the others where this editor is working (item, slide, selected elements).
+  const focusKey = JSON.stringify([currentItem?.id ?? null, currentSlide?.id ?? null, selectedElementIds]);
+  useEffect(() => {
+    if (!id || !user) return;
+    const timer = window.setTimeout(() => {
+      void api(`/api/services/${encodeURIComponent(id)}/presence/focus`, {
+        method: 'POST',
+        body: { conn: presenceConnection, itemId: currentItem?.id ?? null, slideId: currentSlide?.id ?? null, elementIds: selectedElementIds },
+      }).catch(() => undefined);
+    }, 200);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, user?.id, focusKey, collaborators.length]);
 
   // Setlist order changed elsewhere (a band tablet or another editor): follow it here too.
   useEffect(() => {
@@ -830,6 +862,25 @@ export function ServiceEditor() {
     setHistoryVersion((value) => value + 1);
   }
 
+  /**
+   * Another editor's newer version of the current item arrived while this editor has unsaved
+   * changes: three-way merge (their changes and these both stay; only the very same property
+   * changed by both keeps this editor's value), then save on top of their version.
+   */
+  function mergeRemoteIntoCurrent(remote: ServiceItem, base: ServiceItem | undefined, actorName: string | null | undefined) {
+    const local = currentItemRef.current;
+    if (!local || local.id !== remote.id) return;
+    const { value, conflicts } = mergeServiceItem(base, local, remote);
+    const merged: ServiceItem = { ...value, updatedAt: remote.updatedAt };
+    currentItemRef.current = merged;
+    setItems((current) => current.map((entry) => (entry.id === merged.id ? merged : entry)));
+    if (conflicts.length > 0) {
+      notify(`${actorName ?? 'Another editor'} changed the same ${conflicts.length === 1 ? 'thing' : 'things'} you did (${conflicts.slice(0, 2).join('; ')}); your version was kept.`, 'info');
+    }
+    dirtyRef.current = true;
+    scheduleSave();
+  }
+
   function scheduleSave() {
     if (!canEdit || conflictRef.current) return;
     dirtyRef.current = true;
@@ -875,6 +926,7 @@ export function ServiceEditor() {
           },
         );
         setService(data.service);
+        serverItemsRef.current.set(data.item.id, data.item);
         setItems((current) =>
           current.map((entry) => {
             if (entry.id !== item.id) return entry;
@@ -887,7 +939,14 @@ export function ServiceEditor() {
         setOfflineMode(false);
         setSaveState(dirtyRef.current ? 'unsaved' : 'saved');
       } catch (caught) {
-        if (caught instanceof ApiError && caught.status === 409) {
+        const theirs = caught instanceof ApiError && caught.status === 409 ? (caught.body as { item?: ServiceItem } | null)?.item : null;
+        if (theirs && theirs.id === item.id) {
+          // Someone saved this item first: merge both sets of changes and save again.
+          const base = serverItemsRef.current.get(item.id);
+          serverItemsRef.current.set(theirs.id, theirs);
+          mergeRemoteIntoCurrent(theirs, base, null);
+          dirtyRef.current = true;
+        } else if (caught instanceof ApiError && caught.status === 409) {
           conflictRef.current = true;
           dirtyRef.current = true;
           setSaveState('conflict');
@@ -1813,6 +1872,11 @@ export function ServiceEditor() {
   }
 
   /* ------------------------------------------------------------------ plan: section cards */
+  /** Other editors (not this person) whose selection is in an item. */
+  function othersOn(itemId: string): Collaborator[] {
+    return collaborators.filter((person) => person.id !== user?.id && person.focus?.itemId === itemId);
+  }
+
   function renderItemRow(item: ServiceItem) {
     return (
       <div
@@ -1861,6 +1925,13 @@ export function ServiceEditor() {
           handleItemDrop(event, item);
         }}
       >
+        {othersOn(item.id).length > 0 ? (
+          <span className="item-people">
+            {othersOn(item.id).slice(0, 3).map((person) => (
+              <PersonAvatar key={person.id} id={person.id} name={person.name} size={16} title={`${person.name} is working on this`} />
+            ))}
+          </span>
+        ) : null}
         <button type="button" className="item-main" onClick={() => chooseItem(item)}>
           <span className="item-icon">{itemIcon(item.type)}</span>
           <span className="item-copy">
@@ -3494,8 +3565,13 @@ export function ServiceEditor() {
             </select>
             {collaborators.length > 0 ? (
               <span className="presence-strip" title={collaborators.map((person) => person.name).join(', ')}>
-                {collaborators.slice(0, 4).map((person) => (
-                  <span className="presence-avatar" key={person.id}>{person.name.slice(0, 1).toUpperCase()}</span>
+                {collaborators.slice(0, 5).map((person) => (
+                  <PersonAvatar
+                    key={person.id}
+                    id={person.id}
+                    name={person.name}
+                    title={`${person.name}${person.id === user?.id ? ' (you)' : ''}${person.focus?.itemId ? ` · on ${items.find((entry) => entry.id === person.focus?.itemId)?.title ?? 'an item'}` : ''}`}
+                  />
                 ))}
                 {collaborators.length > 1 ? <em>{collaborators.length} here</em> : <em>{collaborators[0]?.name}</em>}
               </span>
@@ -4249,6 +4325,9 @@ export function ServiceEditor() {
                           } else openContextMenu(event, () => slideMenu(slideId));
                         }}
                         selectedIds={selectedElementIds}
+                        remoteSelections={othersOn(currentItem.id)
+                          .filter((person) => person.focus?.slideId === currentSlide.id)
+                          .flatMap((person) => (person.focus?.elementIds ?? []).map((elementId) => ({ elementId, name: person.name, color: personColor(person.id) })))}
                         showGrid={showGrid}
                         snapToGrid={snapToGrid}
                         variables={{
@@ -4333,6 +4412,12 @@ export function ServiceEditor() {
                   </div>
 
                   <Filmstrip
+                    people={Object.fromEntries(
+                      currentItem.slides.map((slide) => [
+                        slide.id,
+                        othersOn(currentItem.id).filter((person) => person.focus?.slideId === slide.id),
+                      ]),
+                    )}
                     slides={currentItem.slides.map(displaySlide)}
                     backgroundCues={currentItem.slides.map((slide) => backgroundCues.get(`${currentItem.id}:${slide.id}`) ?? null)}
                     selectedId={currentSlide?.id ?? null}

@@ -71,6 +71,8 @@ app.addHook('onRequest', async (request, reply) => {
 app.addHook('onResponse', async (request, reply) => {
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) return;
   if (!request.url.startsWith('/api/') || request.url.startsWith('/api/admin/audit') || reply.statusCode >= 400) return;
+  // Editors report what they have selected many times a minute: not a change, not audited.
+  if (request.url.includes('/presence/focus')) return;
   try {
     // Realtime: tell every client what changed, and publish service changes (live sync).
     noteApiChange(request.method, request.url, request.user ? { id: request.user.id, name: request.user.name } : null);

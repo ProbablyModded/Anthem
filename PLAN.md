@@ -163,11 +163,12 @@ Still to do:
 - [x] Consistent animated backgrounds across consecutive slides.
 - [x] Optional presentation layout overrides: crossfade/cut/slide/zoom, duration, text scale, line clamp, and alignment.
 - [x] Spotify OAuth, per-service playlist selection, and automatic pre/post-service playback.
-- [ ] Multi-user realtime editing (Google Docs style) in the service editor:
-  - Avatars of everyone working on the service at the top (presence already exists in `routes/presence.ts`).
-  - Show where each person is editing: a colored outline/cursor with their name on the item, slide and text box they have selected.
-  - Edits sync live between users with no conflicts or "reload required" banners (CRDT/OT, or fine-grained patches over the existing realtime channel).
-  - No Publish step: changes save and go live to presenters in realtime. To decide: with sign-off on, changes wait for approval before reaching presenters; offline presenter caches keep the last version they received and catch up on reconnect.
+- [x] Multi-user realtime editing (Google Docs style) in the service editor (2026-12-02):
+  - Everyone on the service shows at the top as their first and last initials in a colored circle (the color is fixed per person).
+  - Where each person is working: their avatar on the item in the service order and on the slide in the filmstrip, and the text box or element they have selected outlined in their color with their name.
+  - Edits merge instead of conflicting: a three-way merge (`packages/shared/src/merge.ts`) keeps both people's changes when they touch different slides, elements or properties; only the very same property changed by both keeps the local value, with a note. Applies to live updates while you have unsaved changes and to a save that lands after someone else's.
+  - No Publish step: live sync publishes saved changes automatically; with "Require sign-off" on, changes wait for a sign-off before reaching presenters.
+  - Not character-level: two people typing in the same text box at once still end with one person's text (with a note).
 - [x] First-run admin sign-up (2026-11-30; replaces the seeded default admin `admin@anthem.local` / `changeme-please`):
   - A fresh install has no accounts. The first visit to the web app goes to `/setup`: church name, your name, email, and a password with a strength meter (at least 10 characters). It signs you in when done.
   - The page and `POST /api/setup` lock themselves for good once any account exists; existing installs never see it.

@@ -48,7 +48,10 @@ export function SlideCanvas({
   playMotion = false,
   onScaleChange,
   onContextMenu,
+  remoteSelections,
 }: {
+  /** Elements other editors have selected: outlined in their color with their name. */
+  remoteSelections?: Array<{ elementId: string; name: string; color: string }>;
   slide: Slide;
   /** Right-click on an element (its id) or on the slide itself (null). */
   onContextMenu?: (event: React.MouseEvent, elementId: string | null) => void;
@@ -292,6 +295,7 @@ export function SlideCanvas({
         <div className="safe-guide horizontal bottom" />
         {positionSectionLabel(slide).map((element) => {
           const selected = selectedIds.includes(element.id);
+          const others = remoteSelections?.filter((entry) => entry.elementId === element.id) ?? [];
           return (
             <div
               key={element.id}
@@ -306,6 +310,13 @@ export function SlideCanvas({
               }}
               onPointerDown={(event) => startInteraction(event, element, 'move')}
             >
+              {others.length > 0 && !selected ? (
+                <span className="remote-selection" style={{ borderColor: others[0]!.color }}>
+                  <span className="remote-selection-name" style={{ background: others[0]!.color }}>
+                    {others.map((entry) => entry.name).join(', ')}
+                  </span>
+                </span>
+              ) : null}
               {selected ? (
                 <>
                   <span className="element-tag">

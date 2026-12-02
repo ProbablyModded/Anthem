@@ -18,3 +18,5 @@ export * from './band.js';
 export * from './mediaLibrary.js';
 export * from './songSearch.js';
 export * from './songFiles.js';
+export * from './merge.js';
+export * from './people.js';
