@@ -30,7 +30,7 @@
 - **Bibles:** import JSON, simple/meta XML, Zefania XML; API.Bible translations with the church's own key (live, never stored); reference lookup, chapter browse, full-text search, add passage to a service. No translation ships with Anthem.
 - **Media:** image / video / audio / PDF upload, FFmpeg transcode to 1080p H.264, alpha to VP9/WebM, thumbnails, nested folders, tags, search, sort, bulk move/tag/delete, usage view, replace, trim points, 11 built-in motion and still backgrounds.
 - **Themes and fonts:** theme editor (create, edit, restore built-ins), custom font upload.
-- **Presentation import:** PDF as full-bleed slides, PPTX as text slides.
+- **Presentation import:** PDF as full-bleed slides; PPTX as editable slides (text styling, pictures, basic shapes, per-slide backgrounds, notes, order, transitions), with LibreOffice picture fallback for charts, SmartArt, tables and freeform art.
 - **Signage:** studio with reusable layouts, looping playlists and signs; elements: playlist, text, media, QR, Wi-Fi QR, clock, weather, calendar, web page; screens with six-digit pairing; public TV manifests.
 - **Live relay:** presenter pushes live state; SSE for `/stage`, `/band` and the public audience page.
 - **Audience:** public `/live/<token>` page with current/next lyrics, polls with voting, prayer requests, connection cards and questions (inbox, mark handled, show on screen, CSV).
@@ -104,7 +104,7 @@ Key: ✅ has it · ◐ partial or limited · ❌ no · `?` not confirmed from cu
 | Bundled Bible translations | ❌ import or API.Bible key | ✅ many (licensed) | ✅ 90+ | ✅ | ✅ 70 | — | ✅ download | ✅ download |
 | Second-language / dual lyrics | ❌ | ✅ | `?` | `?` | `?` | — | ✅ | ✅ |
 | Built-in motion background library | ◐ 11 | ✅ ProContent | ✅ premium media | ✅ 15,000+ | ✅ Shift Worship, Unsplash, Pixabay | — | ◐ | ❌ |
-| PowerPoint with full fidelity | ◐ PDF images, PPTX text | ✅ | ✅ | ✅ | ✅ | — | ✅ | ✅ drives PowerPoint/Impress |
+| PowerPoint with full fidelity | ◐ editable PPTX (no animations); pictures via LibreOffice | ✅ | ✅ | ✅ | ✅ | — | ✅ | ✅ drives PowerPoint/Impress |
 | Import from other worship tools | ◐ ProPresenter, SongSelect, ChordPro | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ many | ✅ many (OpenLyrics, EasyWorship, ProPresenter…) |
 | MultiTracks / rehearsal audio | ❌ | ✅ | ❌ | ✅ | ❌ | ✅ | ❌ | ◐ backing tracks |
 | Curriculum / kids content import | ❌ | ✅ (22) | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
@@ -150,7 +150,7 @@ The ranking weighs how many churches use the feature every week, and whether a c
 | 3 | **Bundled Bible translations** | Scripture is on screen every Sunday. A new install has no Bible until someone imports a file or gets an API.Bible key. | All commercial tools; FreeShow and OpenLP download in-app | Small: ship public-domain KJV, WEB and ASV, and add a one-click download list. |
 | 4 | **Signed installer, auto-update, tested Mac build** | Volunteers hit SmartScreen warnings and manual updates; Mac booths are common. | All competitors | Store MSIX is in progress (`docs/WINDOWS_SIGNING.md`); updater is in `PLAN.md`. Mac needs a build and test pass. |
 | 5 | **NDI input (camera) and NDI audio** | Most churches now livestream. NDI video output shipped on 2 December 2026 (presenter Setup → NDI output); it sends no audio yet and there is no NDI or camera input. | ProPresenter, EasyWorship, Proclaim, FreeShow | Medium: audio needs a capture of the output's sound; input needs a receiver in the output window. |
-| 6 | **Full-fidelity PowerPoint** | Pastors and announcements still arrive as PowerPoint. PDF loses animation; PPTX keeps only text. | All except PCO | Medium: LibreOffice conversion on the server, or render PPTX to images plus notes. |
+| 6 | **Full-fidelity PowerPoint** | Pastors and announcements still arrive as PowerPoint. PDF loses animation. **2026-12-03: PPTX now imports as editable slides with per-slide picture fallback via LibreOffice.** Left: animations/builds, charts and SmartArt as editable objects, mixed styles within one text box. | All except PCO | Remaining work is small. |
 | 7 | **Built-in media library** | Small churches have no designer and expect backgrounds and countdowns out of the box. | ProPresenter, EasyWorship, Proclaim, MediaShout | Small to medium: curate a larger free (CC0) pack, or Unsplash/Pixabay search like MediaShout. |
 | 8 | **Different content per output** (e.g. lyrics on main, lower third only on stream) | Common in churches with a livestream or side screens. Anthem mirrors plus a clean feed. | ProPresenter, EasyWorship, Proclaim, FreeShow | Medium: per-role layer rules in the renderer. |
 | 9 | **Migration imports** (OpenLyrics, EasyWorship, OpenLP, MediaShout) | Every switching church brings a song library. Anthem imports ProPresenter and SongSelect files only. | OpenLP, FreeShow, ProPresenter | Small per format. |

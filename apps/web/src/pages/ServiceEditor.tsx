@@ -2913,7 +2913,14 @@ export function ServiceEditor() {
       await flushSave();
       const form = new FormData();
       form.append('file', file);
-      const data = await api<{ item: ServiceItem; service: Service; media?: Media[]; pages: number }>(
+      const data = await api<{
+        item: ServiceItem;
+        service: Service;
+        media?: Media[];
+        pages: number;
+        pictureSlides?: number;
+        warnings?: string[];
+      }>(
         isPptx ? `/api/services/${serviceId}/import/pptx` : `/api/services/${serviceId}/import/pdf`,
         { method: 'POST', body: form },
       );
@@ -2923,10 +2930,12 @@ export function ServiceEditor() {
       setSelectedSlideId(data.item.slides[0]?.id ?? null);
       setSelectedElementId(null);
       setService(data.service);
+      const pictures = isPptx && data.pictureSlides ? ` (${data.pictureSlides} as picture${data.pictureSlides === 1 ? '' : 's'})` : '';
       notify(
-        `Imported ${data.pages} presentation slide${data.pages === 1 ? '' : 's'} from ${isPptx ? 'PowerPoint' : 'PDF'}.`,
+        `Imported ${data.pages} presentation slide${data.pages === 1 ? '' : 's'} from ${isPptx ? 'PowerPoint' : 'PDF'}${pictures}.`,
         'success',
       );
+      if (data.warnings && data.warnings.length > 0) notify(data.warnings.join(' '), 'info');
     } catch (caught) {
       notify(caught instanceof Error ? caught.message : 'Could not import that presentation.', 'error');
     } finally {

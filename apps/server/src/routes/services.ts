@@ -2,7 +2,6 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import AdmZip from 'adm-zip';
 import type { FastifyPluginAsync } from 'fastify';
 import type {
   Service,
@@ -31,7 +30,9 @@ import {
   createSlidesFromSong,
   sanitizeSlides,
 } from '@anthem/shared';
-import { mediaStream } from '../media.js';
+import { generateImageThumbnail, mediaStream } from '../media.js';
+import { imageDimensions, parsePptx, PptxImportError, PPTX_MEDIA_PREFIX, remapPptxMedia, type PptxDeck } from '../pptx-import.js';
+import { renderPptxToImages } from '../pptx-render.js';
 import { config } from '../config.js';
 import { db, settings, transaction } from '../db.js';
 import { requireAuth, requireRole } from '../auth.js';
@@ -672,68 +673,104 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
 
   app.post('/api/services/:id/import/pptx', { preHandler: requireRole('admin', 'editor') }, async (request, reply) => {
     const { id } = request.params as { id: string };
+    const { mode } = request.query as { mode?: string };
+    const asPictures = mode === 'pictures';
     const service = serviceById(id);
     if (!service) return reply.code(404).send({ error: 'Service not found.' });
     const data = await request.file();
     if (!data) return reply.code(400).send({ error: 'Choose a .pptx PowerPoint file.' });
     const buffer = await data.toBuffer();
+    if (buffer.length === 0) return reply.code(400).send({ error: 'That PowerPoint file is empty.' });
     if (buffer.length > 64 * 1024 * 1024) return reply.code(413).send({ error: 'PowerPoint imports are limited to 64 MB.' });
-
-    let zip: AdmZip;
-    try {
-      zip = new AdmZip(buffer);
-    } catch {
-      return reply.code(400).send({ error: 'That file is not a valid PowerPoint file.' });
-    }
-    const slideEntries = zip
-      .getEntries()
-      .filter((entry) => /^ppt\/slides\/slide\d+\.xml$/i.test(entry.entryName))
-      .sort((a, b) => {
-        const aNum = Number(a.entryName.match(/slide(\d+)\.xml/i)?.[1] ?? 0);
-        const bNum = Number(b.entryName.match(/slide(\d+)\.xml/i)?.[1] ?? 0);
-        return aNum - bNum;
+    if (buffer.length >= 8 && buffer.readUInt32BE(0) === 0xd0cf11e0) {
+      return reply.code(400).send({
+        error: 'That is an old .ppt file. Open it in PowerPoint and save it as .pptx, or export it to PDF.',
       });
-    if (slideEntries.length === 0) {
-      return reply.code(400).send({ error: 'That PowerPoint file has no slides.' });
     }
-    if (slideEntries.length > 250) return reply.code(413).send({ error: 'PowerPoint imports are limited to 250 slides.' });
 
-    const decode = (value: string) =>
-      value
-        .replace(/&#x([0-9a-f]+);/gi, (_match, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-        .replace(/&#(\d+);/g, (_match, code: string) => String.fromCodePoint(Number(code)))
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&apos;/g, "'")
-        .replace(/&amp;/g, '&');
-
-    const pageTexts = slideEntries
-      .map((entry) => {
-        const xml = entry.getData().toString('utf8');
-        const paragraphs = [...xml.matchAll(/<a:p[\s>][\s\S]*?<\/a:p>/gi)]
-          .map((paragraph) => {
-            const runs = [...paragraph[0].matchAll(/<a:t[^>]*>([\s\S]*?)<\/a:t>/gi)].map((run) => decode(run[1] ?? ''));
-            return runs.join('').trim();
-          })
-          .filter(Boolean);
-        return paragraphs.join('\n').trim();
-      })
-      .filter(Boolean);
-
-    if (pageTexts.length === 0) {
-      return reply.code(400).send({ error: 'No text was found in that PowerPoint file. Export it to PDF for image-based slides.' });
+    let deck: PptxDeck;
+    try {
+      deck = parsePptx(buffer);
+    } catch (error) {
+      return reply.code(400).send({
+        error: error instanceof PptxImportError ? error.message : 'Could not read that PowerPoint file.',
+      });
     }
+    if (deck.slides.length === 0) {
+      return reply.code(400).send({ error: 'Every slide in that PowerPoint file is hidden. Unhide the slides you want, then import again.' });
+    }
+    if (deck.slides.length > 250) return reply.code(413).send({ error: 'PowerPoint imports are limited to 250 slides.' });
 
     const baseTitle =
       (data.filename ?? 'Presentation').replace(/\.pptx$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 280) ||
       'Presentation';
-    const themeId = 'midnight';
+    const needsPictures = asPictures ? deck.slides.map((entry) => entry.number) : deck.slides.filter((entry) => entry.unsupported.length > 0).map((entry) => entry.number);
+    let rendered: Uint8Array[] | null = null;
+    if (needsPictures.length > 0) {
+      rendered = await renderPptxToImages(buffer);
+      // Only trust the pictures when they line up one-to-one with the visible slides.
+      if (rendered && rendered.length !== deck.slides.length) rendered = null;
+    }
+    if (asPictures && !rendered) {
+      return reply.code(422).send({
+        error:
+          'Importing PowerPoint as pictures needs LibreOffice on the Anthem server. Install LibreOffice, or export the deck to PDF in PowerPoint and import the PDF.',
+      });
+    }
+
+    const now = new Date().toISOString();
+    const mediaRows: Media[] = [];
+    const storeImage = async (bytes: Buffer, mime: string, ext: string, name: string): Promise<string> => {
+      const mediaId = randomUUID();
+      const filename = `${mediaId}.${ext}`;
+      await writeFile(join(config.mediaDir, filename), bytes);
+      const { width, height } = imageDimensions(bytes);
+      db.prepare(
+        `INSERT INTO media
+         (id, filename, original_name, mime_type, kind, size, width, height, duration, status, error, thumb_filename, created_at)
+         VALUES (?, ?, ?, ?, 'image', ?, ?, ?, 0, 'ready', NULL, NULL, ?)`,
+      ).run(mediaId, filename, name.slice(0, 500), mime, bytes.length, width, height, now);
+      mediaRows.push(toMedia(db.prepare('SELECT * FROM media WHERE id = ?').get(mediaId) as Record<string, unknown>));
+      void generateImageThumbnail(mediaId);
+      return mediaId;
+    };
+
     const slides: Slide[] = [];
-    pageTexts.forEach((text, index) => {
-      const pages = createSlidesFromScripture(`Slide ${index + 1}`, text, themeId);
-      slides.push(...pages);
-    });
+    const mediaIds = new Map<string, string>();
+    const warnings: string[] = [];
+    let pictureSlides = 0;
+    for (const [index, entry] of deck.slides.entries()) {
+      const picture = rendered && needsPictures.includes(entry.number) ? rendered[index] : undefined;
+      if (picture) {
+        const mediaId = await storeImage(Buffer.from(picture), 'image/png', 'png', `${baseTitle} — slide ${entry.number}`);
+        pictureSlides += 1;
+        slides.push({ ...entry.slide, background: { type: 'media', mediaId, fit: 'contain' }, elements: [] });
+        continue;
+      }
+      const refs = entry.slide.elements.flatMap((element) => (element.type === 'image' ? [element.mediaId] : []));
+      if (entry.slide.background.type === 'media') refs.push(entry.slide.background.mediaId);
+      for (const ref of refs) {
+        const imagePath = ref.startsWith(PPTX_MEDIA_PREFIX) ? ref.slice(PPTX_MEDIA_PREFIX.length) : '';
+        const image = imagePath ? deck.images.get(imagePath) : undefined;
+        if (!image || mediaIds.has(imagePath)) continue;
+        const ext = image.path.split('.').pop()?.toLowerCase() ?? 'png';
+        const name = `${baseTitle} — ${image.path.split('/').pop()}`;
+        mediaIds.set(imagePath, await storeImage(image.data, image.mime, ext === 'jpeg' ? 'jpg' : ext, name));
+      }
+      slides.push(remapPptxMedia(entry.slide, mediaIds));
+      if (entry.unsupported.length > 0) {
+        warnings.push(`Slide ${entry.number}: ${entry.unsupported.join(', ')} could not be converted.`);
+      }
+    }
+    if (warnings.length > 0) {
+      warnings.push(
+        'Those slides were imported as close as possible. For an exact copy, install LibreOffice on the Anthem server (it is used automatically), or export those slides to PDF and import the PDF.',
+      );
+    }
+    if (deck.hiddenSkipped > 0) {
+      warnings.unshift(`${deck.hiddenSkipped} hidden slide${deck.hiddenSkipped === 1 ? ' was' : 's were'} skipped.`);
+    }
+
     const itemId = randomUUID();
     const position =
       Number(
@@ -743,7 +780,6 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
             .get(id) as { max: number }
         ).max,
       ) + 1;
-    const now = new Date().toISOString();
     db.prepare(
       `INSERT INTO service_items
        (id, service_id, position, section, type, title, source_id, slides, notes, meta, created_at, updated_at)
@@ -754,7 +790,13 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
       position,
       baseTitle,
       JSON.stringify(slides),
-      JSON.stringify({ source: 'pptx', pages: pageTexts.length, originalName: data.filename ?? '' }),
+      JSON.stringify({
+        source: 'pptx',
+        pages: slides.length,
+        originalName: data.filename ?? '',
+        pictureSlides,
+        aspect: `${deck.slideWidth}x${deck.slideHeight}`,
+      }),
       now,
       now,
     );
@@ -762,8 +804,12 @@ export const serviceRoutes: FastifyPluginAsync = async (app) => {
 
     return reply.code(201).send({
       item: toServiceItem(itemRow(itemId)!),
+      media: mediaRows,
       service: serviceById(id),
-      pages: pageTexts.length,
+      pages: slides.length,
+      editableSlides: slides.length - pictureSlides,
+      pictureSlides,
+      warnings,
     });
   });
 
