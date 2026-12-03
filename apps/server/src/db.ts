@@ -493,6 +493,14 @@ function migrate(): void {
       PRAGMA user_version = 23;
     `);
   }
+
+  if (version < 24) {
+    // Planning Center: the person an Anthem account is linked to (Sign in with Planning Center).
+    db.exec(`
+      ALTER TABLE users ADD COLUMN pco_person_id TEXT NOT NULL DEFAULT '';
+      PRAGMA user_version = 24;
+    `);
+  }
 }
 
 migrate();

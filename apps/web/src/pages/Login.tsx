@@ -29,6 +29,22 @@ export function Login() {
       .catch(() => undefined);
   }, []);
 
+  // Sign in with Planning Center (when an administrator turned it on), and its outcome.
+  const [pcoLogin, setPcoLogin] = useState(false);
+  useEffect(() => {
+    api<{ enabled: boolean }>('/api/planning-center/login-options')
+      .then((data) => setPcoLogin(data.enabled))
+      .catch(() => undefined);
+    const outcome = new URLSearchParams(window.location.search).get('pco');
+    const messages: Record<string, string> = {
+      unlinked: 'That Planning Center account is not linked to an Anthem account yet. Sign in with your password, then link it in Settings.',
+      'wrong-church': 'That Planning Center account belongs to a different church.',
+      unavailable: 'Sign in with Planning Center is not set up on this server.',
+      failed: 'Planning Center sign-in did not finish. Try again.',
+    };
+    if (outcome && messages[outcome]) setError(messages[outcome]);
+  }, []);
+
   useEffect(() => {
     api<{ churchName: string }>('/api/public')
       .then((data) => setChurchName(data.churchName))
@@ -158,6 +174,11 @@ export function Login() {
             {!busy ? <ArrowRight size={18} /> : null}
           </button>
         </form>
+        {pcoLogin ? (
+          <a className="button ghost login-submit" href={`/api/planning-center/login${remember ? '' : '?remember=false'}`}>
+            Sign in with Planning Center
+          </a>
+        ) : null}
 
         <div className="login-foot">
           <LockKeyhole size={14} />

@@ -6,6 +6,7 @@ import type { ThemeOverrides } from '@anthem/shared';
 import { api, formatDate, formatDateTime } from '../api';
 import { PageHeader } from '../components/Shell';
 import { SongImportSettings } from '../components/SongImportSettings';
+import { PlanningCenterPanel } from '../components/PlanningCenterPanel';
 import { Field, Spinner, useToast } from '../components/ui';
 import { useAuth } from '../auth';
 import { invalidateFontCache } from '../fonts';
@@ -1232,6 +1233,8 @@ export function SettingsPage() {
             ) : <p className="empty-inline">No API tokens yet.</p>}
           </section>
         ) : null}
+
+        <PlanningCenterPanel isAdmin={isAdmin} />
 
         {isAdmin ? (
           <section className="panel settings-wide">

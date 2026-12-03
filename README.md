@@ -101,6 +101,17 @@ For a network-accessible install, put Anthem behind HTTPS (Caddy, nginx, or a re
 
 Create a Spotify developer app and add the redirect URI shown in **Settings → Spotify**, normally `https://your-anthem-host/api/spotify/callback`. Then either set `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` in the server environment or paste them into the Settings panel. Connect the account, choose the playback device, and select a playlist in each service. Spotify Premium and an open Spotify device are required by Spotify’s playback API; Anthem starts the playlist during pre-service/warm-up/post-service loops, repeats it, and pauses it when the service starts.
 
+### Planning Center
+
+**Settings → Planning Center** connects the church's Planning Center Services account. There are two ways:
+
+- **Personal access token** (quickest, one church): create one at <https://api.planningcenteronline.com/personal_access_tokens> while signed in as the account Anthem should use, then paste its application ID and secret. Or set `PCO_APP_ID` and `PCO_SECRET` in the server environment.
+- **OAuth app** (needed for *Sign in with Planning Center*): an Organization Administrator registers an app at <https://api.planningcenteronline.com/oauth/applications> with the redirect URI shown in Settings, normally `https://your-anthem-host/api/planning-center/callback`. Paste the client ID and secret (or set `PCO_CLIENT_ID` and `PCO_CLIENT_SECRET`), then press **Connect with Planning Center**. Anthem asks for the `services` and `people` scopes and uses PKCE; tokens stay on the server and refresh automatically.
+
+Once connected, **Services → Import from Planning Center** picks a service type and plan, previews it, and creates an Anthem service: pre/during/post items go to the Pre-Service, Service and Post-Service sections, songs are matched to the library by CCLI number and then title, songs that are missing can be added from their Planning Center lyrics, and headers and other items become notes. The plan's team is kept with the service. A plan is imported once unless you choose to import it again.
+
+*Sign in with Planning Center* works only for Anthem accounts linked to a Planning Center person in the connected church. People link their own account in Settings, or an administrator links team members (with suggestions by email).
+
 ## The Sunday workflow
 
 1. **During the week** — the team signs in, adds songs/scripture/media, designs slides, comments, and marks the service Ready.

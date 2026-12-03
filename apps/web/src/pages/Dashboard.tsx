@@ -7,6 +7,7 @@ import { api, formatDate } from '../api';
 import { PageHeader, StatusBadge } from '../components/Shell';
 import { Field, Modal, Spinner, useToast } from '../components/ui';
 import { useAuth } from '../auth';
+import { PlanningCenterImport } from '../components/PlanningCenterImport';
 
 interface Stats {
   songs: number;
@@ -53,6 +54,15 @@ export function Dashboard() {
   const [templateId, setTemplateId] = useState('');
   const [repeatWeeks, setRepeatWeeks] = useState(1);
   const [busy, setBusy] = useState(false);
+  const [pcoConnected, setPcoConnected] = useState(false);
+  const [importing, setImporting] = useState(false);
+
+  useEffect(() => {
+    if (!user || user.role === 'viewer' || user.role === 'musician') return;
+    api<{ connected: boolean; needsReconnect: boolean }>('/api/planning-center/status')
+      .then((status) => setPcoConnected(status.connected && !status.needsReconnect))
+      .catch(() => setPcoConnected(false));
+  }, [user]);
 
   useEffect(() => {
     Promise.all([
@@ -133,9 +143,16 @@ export function Dashboard() {
         description="Prepare the next Sunday, review with the team, and publish it to the booth."
         actions={
           user?.role !== 'viewer' ? (
-            <button type="button" className="button primary" onClick={() => setCreating(true)}>
-              <Plus size={17} /> New service
-            </button>
+            <div className="button-row">
+              {pcoConnected ? (
+                <button type="button" className="button ghost" onClick={() => setImporting(true)}>
+                  <CalendarPlus size={17} /> Import from Planning Center
+                </button>
+              ) : null}
+              <button type="button" className="button primary" onClick={() => setCreating(true)}>
+                <Plus size={17} /> New service
+              </button>
+            </div>
           ) : null
         }
       />
@@ -201,6 +218,17 @@ export function Dashboard() {
             ))}
           </div>
         </section>
+      ) : null}
+
+      {importing ? (
+        <PlanningCenterImport
+          open={importing}
+          onClose={() => setImporting(false)}
+          onImported={(service) => {
+            setImporting(false);
+            navigate(`/services/${service.id}`);
+          }}
+        />
       ) : null}
 
       <Modal

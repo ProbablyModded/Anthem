@@ -32,6 +32,7 @@ import { syncRoutes } from './routes/sync.js';
 import { signageRoutes } from './routes/signage.js';
 import { spotifyRoutes } from './routes/spotify.js';
 import { bandRoutes } from './routes/band.js';
+import { planningCenterRoutes } from './routes/planning-center.js';
 import { prepareSetup, setupRoutes } from './routes/setup.js';
 import { noteApiChange } from './livesync.js';
 import { enqueueTranscode } from './media.js';
@@ -120,6 +121,7 @@ await app.register(syncRoutes);
 await app.register(signageRoutes);
 await app.register(spotifyRoutes);
 await app.register(bandRoutes);
+await app.register(planningCenterRoutes);
 
 // If the process stopped mid-transcode, queue those files again instead of
 // leaving them stuck in "processing" forever.
