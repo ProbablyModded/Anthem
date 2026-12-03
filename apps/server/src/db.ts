@@ -501,6 +501,49 @@ function migrate(): void {
       PRAGMA user_version = 24;
     `);
   }
+
+  if (version < 25) {
+    // CCLI reporting: CCLI's details on each song, the songs the presenter actually showed in a
+    // service, and one report per service (see packages/shared/src/ccli.ts and src/ccli.ts).
+    db.exec(`
+      ALTER TABLE songs ADD COLUMN ccli_meta TEXT NOT NULL DEFAULT '{}';
+      CREATE TABLE IF NOT EXISTS song_shown (
+        service_id TEXT NOT NULL,
+        song_id TEXT NOT NULL,
+        service_date TEXT NOT NULL DEFAULT '',
+        service_title TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        author TEXT NOT NULL DEFAULT '',
+        ccli TEXT NOT NULL DEFAULT '',
+        copyright TEXT NOT NULL DEFAULT '',
+        public_domain INTEGER NOT NULL DEFAULT 0,
+        first_shown_at TEXT NOT NULL,
+        last_shown_at TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'presenter',
+        PRIMARY KEY (service_id, song_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_song_shown_date ON song_shown(service_date);
+      CREATE TABLE IF NOT EXISTS ccli_reports (
+        id TEXT PRIMARY KEY,
+        service_id TEXT NOT NULL UNIQUE,
+        service_date TEXT NOT NULL,
+        service_title TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL CHECK (status IN ('waiting', 'ready', 'submitted', 'failed', 'skipped')),
+        due_date TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '{}',
+        edits TEXT NOT NULL DEFAULT '{}',
+        adapter TEXT NOT NULL DEFAULT '',
+        reference TEXT NOT NULL DEFAULT '',
+        error TEXT NOT NULL DEFAULT '',
+        submitted_at TEXT,
+        submitted_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_ccli_reports_date ON ccli_reports(service_date);
+      PRAGMA user_version = 25;
+    `);
+  }
 }
 
 migrate();

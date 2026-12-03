@@ -48,6 +48,8 @@ interface ProSong {
 export interface ImportedProSong {
   title: string;
   author: string;
+  /** Performing artist (ProPresenter's CCLIArtistCredits). */
+  artist: string;
   ccli: string;
   copyright: string;
   sections: Array<{ id: string; label: string; text: string; chords: string }>;
@@ -198,6 +200,7 @@ export function parseProPresenterFile(filename: string, buffer: Buffer): Importe
   return {
     title: cleanText(properties.CCLISongTitle) || baseTitle(filename) || 'Imported ProPresenter song',
     author: cleanText(properties.CCLIAuthor) || cleanText(properties.CCLIArtistCredits),
+    artist: cleanText(properties.CCLIArtistCredits),
     ccli:
       properties.CCLISongNumber === undefined || properties.CCLISongNumber === null
         ? ''

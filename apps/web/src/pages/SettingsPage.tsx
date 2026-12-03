@@ -3,10 +3,11 @@ import type * as React from 'react';
 import { Clock, Database, Download, FileSpreadsheet, KeyRound, MonitorPlay, Palette, Server, ShieldCheck, Upload } from 'lucide-react';
 import { FONT_STACKS, setThemeOverrides, THEMES } from '@anthem/shared';
 import type { ThemeOverrides } from '@anthem/shared';
-import { api, formatDate, formatDateTime } from '../api';
+import { api, formatDateTime } from '../api';
 import { PageHeader } from '../components/Shell';
 import { SongImportSettings } from '../components/SongImportSettings';
 import { PlanningCenterPanel } from '../components/PlanningCenterPanel';
+import { CcliReporting } from '../components/CcliReporting';
 import { Field, Spinner, useToast } from '../components/ui';
 import { useAuth } from '../auth';
 import { invalidateFontCache } from '../fonts';
@@ -33,14 +34,6 @@ export function SettingsPage() {
   const [twoFactorCode, setTwoFactorCode] = useState('');
   const [twoFactorPassword, setTwoFactorPassword] = useState('');
   const [twoFactorBusy, setTwoFactorBusy] = useState(false);
-  const [reportFrom, setReportFrom] = useState(`${new Date().getFullYear()}-01-01`);
-  const [reportTo, setReportTo] = useState(`${new Date().getFullYear()}-12-31`);
-  const [reportRows, setReportRows] = useState<
-    Array<{ serviceDate: string; serviceTitle: string; title: string; author: string; ccli: string; usedAt: string }>
-  >([]);
-  const [reportTotals, setReportTotals] = useState({ uses: 0, songs: 0 });
-  const [reportLoading, setReportLoading] = useState(false);
-  const [reportLoaded, setReportLoaded] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
   const [restoreBusy, setRestoreBusy] = useState(false);
@@ -637,47 +630,6 @@ export function SettingsPage() {
     await loadAdminTools();
   };
 
-  const loadReport = async () => {
-    setReportLoading(true);
-    try {
-      const data = await api<{
-        rows: Array<{ serviceDate: string; serviceTitle: string; title: string; author: string; ccli: string; usedAt: string }>;
-        totals: { uses: number; songs: number };
-      }>(`/api/reports/ccli?from=${encodeURIComponent(reportFrom)}&to=${encodeURIComponent(reportTo)}`);
-      setReportRows(data.rows);
-      setReportTotals(data.totals);
-      setReportLoaded(true);
-    } catch (error) {
-      notify(error instanceof Error ? error.message : 'Could not load the CCLI report.', 'error');
-    } finally {
-      setReportLoading(false);
-    }
-  };
-
-  const downloadReport = async () => {
-    try {
-      const response = await fetch(
-        `/api/reports/ccli?format=csv&from=${encodeURIComponent(reportFrom)}&to=${encodeURIComponent(reportTo)}`,
-        { credentials: 'include' },
-      );
-      if (!response.ok) throw new Error(`Download failed (${response.status}).`);
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `anthem-ccli-${reportFrom}-to-${reportTo}.csv`;
-      link.click();
-      URL.revokeObjectURL(url);
-    } catch (error) {
-      notify(error instanceof Error ? error.message : 'Could not download the report.', 'error');
-    }
-  };
-
-  useEffect(() => {
-    void loadReport();
-    // Run once with the current year range.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   if (loading) return <div className="page"><Spinner label="Loading settings…" /></div>;
 
@@ -1443,64 +1395,11 @@ export function SettingsPage() {
           <div className="panel-heading">
             <div>
               <span className="eyebrow">Licensing</span>
-              <h2>CCLI song usage</h2>
+              <h2>CCLI reporting</h2>
             </div>
             <FileSpreadsheet size={20} className="muted-icon" />
           </div>
-          <p className="muted">
-            Anthem records every song when a service is published. Use this report for your church's CCLI
-            copyright license reporting. Songs deleted from the library stay in the report.
-          </p>
-          <div className="report-controls">
-            <Field label="From">
-              <input type="date" value={reportFrom} onChange={(event) => setReportFrom(event.target.value)} />
-            </Field>
-            <Field label="To">
-              <input type="date" value={reportTo} onChange={(event) => setReportTo(event.target.value)} />
-            </Field>
-            <button type="button" className="button ghost" onClick={() => void loadReport()} disabled={reportLoading}>
-              {reportLoading ? 'Loading…' : 'Run report'}
-            </button>
-            <button type="button" className="button primary" onClick={() => void downloadReport()}>
-              <Download size={15} /> Download CSV
-            </button>
-          </div>
-          {reportLoaded ? (
-            <>
-              <p className="report-summary">
-                <strong>{reportTotals.uses}</strong> song use{reportTotals.uses === 1 ? '' : 's'} across{' '}
-                <strong>{reportTotals.songs}</strong> unique song{reportTotals.songs === 1 ? '' : 's'}.
-              </p>
-              {reportRows.length === 0 ? (
-                <p className="muted">No songs were published in this date range.</p>
-              ) : (
-                <div className="report-scroll">
-                  <table className="report-table">
-                    <thead>
-                      <tr>
-                        <th>Service date</th>
-                        <th>Service</th>
-                        <th>Song</th>
-                        <th>Author</th>
-                        <th>CCLI</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {reportRows.map((row, index) => (
-                        <tr key={`${row.serviceDate}-${row.title}-${index}`}>
-                          <td>{formatDate(row.serviceDate, 'short')}</td>
-                          <td>{row.serviceTitle}</td>
-                          <td>{row.title}</td>
-                          <td>{row.author || '—'}</td>
-                          <td>{row.ccli || '—'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </>
-          ) : null}
+          <CcliReporting isAdmin={isAdmin} />
         </section>
       </div>
     </div>

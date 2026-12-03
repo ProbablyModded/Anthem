@@ -198,6 +198,8 @@ function readMetadataScript(S) {
     writers: writerLinks.length ? writerLinks.join(', ') : strip(__text(S.writers), ['Writers', 'Authors', 'Written by']),
     key: strip(__text(S.key), ['Original Key']).split(/[\s|]/)[0] || '',
     copyright: [...copyrightLines, ...(adminLines.length ? [`Admin. by ${adminLines.join(', ')}`] : [])].join('\n'),
+    copyrights: copyrightLines,
+    administrators: adminLines,
     loading: !!document.querySelector('section .placeholder'),
   };
 }

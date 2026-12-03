@@ -37,7 +37,7 @@
 - **Band:** `/band` services and songs for musicians, band key per service, shared arrangement edits, chart edits, PDF upload, key requests to the booth.
 - **Podcast:** sermon episodes, public RSS feed.
 - **Spotify:** OAuth, device choice, per-service playlist, auto play and pause by service section.
-- **Reports:** CCLI usage by date range with CSV export (manual submission to CCLI).
+- **Reports:** CCLI reporting: songs actually shown (offline-safe), one report per service after a delay, admin review, mark reported or send through an adapter, CSV per song and copy type (`docs/CCLI_REPORTING.md`).
 - **Admin and ops:** API tokens, signed webhooks with test, audit log, monitoring (uptime, memory, sizes, counts), diagnostics JSON, full backup zip (DB, media, fonts, song files), staged restore, restore-drill test, server-to-server sync of published services.
 - **Tests:** unit tests in `packages/shared`, server integration, end-to-end publish-to-offline-cache, restore drill, presenter core.
 
@@ -98,7 +98,7 @@ Key: ✅ has it · ◐ partial or limited · ❌ no · `?` not confirmed from cu
 | Feature | Anthem | ProPresenter | EasyWorship | Proclaim | MediaShout | PCO Services | FreeShow | OpenLP |
 |---|---|---|---|---|---|---|---|---|
 | Official SongSelect integration | ◐ embedded CCLI site in presenter, file import | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
-| Automatic CCLI usage reporting | ❌ CSV only | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ◐ |
+| Automatic CCLI usage reporting | ◐ shown-song tracking, per-service reports, review and mark reported; sending needs CCLI partner access | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ◐ |
 | Bundled song database | ◐ public-domain hymns | ❌ | ✅ 500k+ via SongSelect | ✅ Hymnbase | ✅ default library | ❌ | ❌ | ❌ |
 | Chord charts and transposition | ✅ all 12 keys | ◐ | ❌ | ◐ | ❌ | ✅ | ✅ | ◐ |
 | Bundled Bible translations | ❌ import or API.Bible key | ✅ many (licensed) | ✅ 90+ | ✅ | ✅ 70 | — | ✅ download | ✅ download |

@@ -20,6 +20,8 @@ import { settingsRoutes } from './routes/settings.js';
 import { themeRoutes } from './routes/themes.js';
 import { bibleRoutes } from './routes/bibles.js';
 import { reportRoutes } from './routes/reports.js';
+import { ccliRoutes } from './routes/ccli.js';
+import { startCcliScheduler } from './ccli.js';
 import { backupRoutes } from './routes/backup.js';
 import { liveRoutes } from './routes/live.js';
 import { diagnosticsRoutes } from './routes/diagnostics.js';
@@ -109,6 +111,7 @@ await app.register(settingsRoutes);
 await app.register(themeRoutes);
 await app.register(bibleRoutes);
 await app.register(reportRoutes);
+await app.register(ccliRoutes);
 await app.register(backupRoutes);
 await app.register(liveRoutes);
 await app.register(diagnosticsRoutes);
@@ -183,6 +186,7 @@ process.on('SIGTERM', close);
 try {
   await app.listen({ port: config.port, host: config.host });
   prepareSetup();
+  startCcliScheduler();
   console.log(`[anthem] listening on ${config.publicUrl}`);
   console.log(`[anthem] data directory: ${config.dataDir}`);
 } catch (error) {

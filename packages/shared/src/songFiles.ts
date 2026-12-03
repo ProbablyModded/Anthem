@@ -10,6 +10,7 @@
  */
 import { isChordLine, parseSectionLabel } from './band.js';
 import { isChordToken } from './transpose.js';
+import { normalizeCcliNumber, parseCcliCopyright, sanitizeCcliMeta, type CcliSongMeta } from './ccli.js';
 
 export interface ImportedSongSection {
   label: string;
@@ -27,6 +28,15 @@ export interface ImportedSong {
   tempo: string;
   sections: ImportedSongSection[];
   warnings: string[];
+  /** SongSelect themes (.usr files). */
+  themes?: string[];
+  /** Copyright holders and administrators as separate entries (.usr files). */
+  copyrightHolders?: string[];
+  administrators?: string[];
+  /** The church's CCLI license number printed in a SongSelect footer ("CCLI License # 1234567"). */
+  licenseNumber?: string;
+  /** CCLI's details for the song (writers, copyright holders, administrators, year), when the file has them. */
+  ccliMeta?: CcliSongMeta | null;
 }
 
 export const SONG_FILE_EXTENSIONS = ['.usr', '.txt', '.cho', '.chordpro', '.chopro', '.crd', '.pro'];
@@ -94,6 +104,9 @@ function parseUsr(text: string): ImportedSong {
     tempo: '',
     sections: finishSections(sections),
     warnings,
+    themes: (values.get('themes') ?? '').split(/\/t|\|/).map((theme) => theme.trim()).filter(Boolean),
+    copyrightHolders: (values.get('copyright') ?? '').split('|').map((part) => part.trim()).filter(Boolean),
+    administrators: (values.get('admin') ?? '').split('|').map((part) => part.trim()).filter(Boolean),
   };
 }
 
@@ -153,6 +166,7 @@ function parseChordPro(text: string): ImportedSong {
       } else if (name === 'key') song.songKey ||= value;
       else if (name === 'tempo') song.tempo ||= value.replace(/\D/g, '');
       else if (name === 'ccli' || name === 'ccli_song' || name === 'ccli_number') song.ccli ||= value.replace(/\D/g, '');
+      else if (name === 'ccli_license' || name === 'ccli_licence') song.licenseNumber ||= normalizeCcliNumber(value);
       else if (name === 'copyright' || name === 'footer') song.copyright ||= value;
       else if (name in SECTION_DIRECTIVES) start(value || SECTION_DIRECTIVES[name] || 'Verse');
       else if (name.startsWith('end_of_') || /^eo[cvbp]$/.test(name)) current = null;
@@ -254,6 +268,9 @@ function parseLabelledText(text: string): ImportedSong {
       }
     } else if (/^(©|copyright\b|\(c\))/i.test(line)) {
       song.copyright = song.copyright ? `${song.copyright} ${line}` : line;
+    } else {
+      const license = /^ccli licen[cs]e\s*#\s*(\d+)/i.exec(line);
+      if (license) song.licenseNumber = license[1]!;
     }
   }
   let unnamed = 0;
@@ -289,5 +306,28 @@ export function parseSongFile(filename: string, content: string): ImportedSong {
   if (!song.title) song.title = filename.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Untitled song';
   song.title = song.title.slice(0, 300);
   if (song.sections.length === 0) throw new Error('No lyrics were found in the file.');
+  song.ccliMeta = importedCcliMeta(song);
   return song;
+}
+
+/** CCLI's details from an imported file: song number, title, writers, copyright holders, administrators, year, themes. */
+export function importedCcliMeta(
+  song: Pick<ImportedSong, 'format' | 'title' | 'author' | 'ccli' | 'copyright' | 'themes' | 'copyrightHolders' | 'administrators'>,
+  importedAt = new Date().toISOString(),
+): CcliSongMeta | null {
+  if (!song.ccli && !song.copyright) return null;
+  const parsed = parseCcliCopyright(song.copyright);
+  return sanitizeCcliMeta({
+    songNumber: song.ccli,
+    title: song.title,
+    writers: song.author.split(/\s*[,|]\s*/),
+    ...parsed,
+    ...(song.copyrightHolders?.length
+      ? { copyrights: song.copyrightHolders.map((holder) => holder.replace(/^(©|\(c\)|copyright)\s*/i, '').replace(/^(1[5-9]\d\d|20\d\d)\s*/, '')) }
+      : {}),
+    ...(song.administrators?.length ? { administrators: song.administrators } : {}),
+    themes: song.themes ?? [],
+    importedFrom: song.format === 'chord-text' ? 'songselect-text' : song.format,
+    importedAt,
+  });
 }

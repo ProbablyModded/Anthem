@@ -2,6 +2,7 @@ import type { ServerResponse } from 'node:http';
 import type { FastifyPluginAsync } from 'fastify';
 import type { TabletStageState } from '@anthem/shared';
 import { requireAuth, requireRole } from '../auth.js';
+import { recordFromLiveState } from '../ccli.js';
 
 interface LiveEntry {
   state: TabletStageState;
@@ -119,6 +120,8 @@ export const liveRoutes: FastifyPluginAsync = async (app) => {
     const state = sanitizeState(serviceId, body);
     liveStates.set(serviceId, { state, updatedAt: state.updatedAt });
     broadcast(serviceId, state);
+    // CCLI reporting counts the songs that actually reached the audience screens.
+    recordFromLiveState(state);
     return { ok: true, updatedAt: state.updatedAt };
   });
 

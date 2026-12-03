@@ -39,6 +39,8 @@ export interface Song {
   activeArrangementId?: string;
   /** Where the song was imported from (CCLI SongSelect), with its stored files. */
   source?: import('./songSource.js').SongSource | null;
+  /** CCLI's own details for the song (writers, publishers, administrators…), from SongSelect or a song file. */
+  ccliMeta?: import('./ccli.js').CcliSongMeta | null;
   createdAt: string;
   updatedAt: string;
 }

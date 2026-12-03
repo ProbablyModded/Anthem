@@ -91,6 +91,7 @@ import { SongSelectPanel } from './SongSelectPanel';
 import { FontFaceStyles } from './FontFaceStyles';
 import { ApiError, getMe, getServices, login, normalizeServer, serverRequest, spotifyNowPlaying, spotifySectionResume, spotifySectionStart, spotifySectionStop, uploadAudio, watchServerChanges } from './api';
 import { ArrangementPanel } from './ArrangementPanel';
+import { flushShownSongs, noteShownSong } from './ccliShown';
 import type { CachedSummary, NdiConfig, NdiStatus, OscConfig, OutputProfile, PendingRecording, RemoteCommand, SyncProgress } from './global';
 
 type Tab = 'online' | 'cached';
@@ -1107,6 +1108,16 @@ export function Control() {
     };
     void api.sendState(state);
     lastStateRef.current = state;
+    // CCLI reporting: a song counts once its lyrics reach the audience screens.
+    noteShownSong(
+      {
+        serviceId: loaded.snapshot.service.id,
+        songId: !quickSlide && slide.itemType === 'song' && typeof slide.itemMeta?.songId === 'string' ? slide.itemMeta.songId : '',
+        live,
+        black: black || Boolean(clear),
+      },
+      token && serverUrl ? { serverUrl, token } : null,
+    );
     for (const frame of document.querySelectorAll<HTMLIFrameElement>('iframe[data-anthem-preview]')) {
       frame.contentWindow?.postMessage({ type: 'anthem-state', state }, '*');
     }
@@ -2518,6 +2529,15 @@ export function Control() {
     if (next) playAudioTrack(next);
     else setAudioPlaying(false);
   }
+
+  // Songs shown while offline go to the server for CCLI reporting once it can be reached.
+  useEffect(() => {
+    if (!token || !serverUrl) return;
+    const server = { serverUrl, token };
+    void flushShownSongs(server);
+    const timer = window.setInterval(() => void flushShownSongs(server), 60_000);
+    return () => window.clearInterval(timer);
+  }, [token, serverUrl]);
 
   function pushTabletState(tabletState: TabletStageState) {
     if (!token || !serverUrl) return;

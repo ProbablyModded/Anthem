@@ -24,6 +24,30 @@ const PARTITION = 'persist:songselect';
 
 class StopImport extends Error {}
 
+/**
+ * The song page's details in the shape of CcliSongMeta (packages/shared/src/ccli.ts): title,
+ * artist, writers, copyright holders, administrators and year. The server cleans it.
+ */
+function songSelectCcliMeta(meta, ccliId) {
+  const split = (value) => (value || '').split(/\s*[,|\n]\s*/).map((part) => part.trim()).filter(Boolean);
+  const copyrights = (meta.copyrights && meta.copyrights.length ? meta.copyrights : split(meta.copyright).filter((line) => !/^admin/i.test(line)))
+    .map((line) => line.replace(/^(©|\(c\)|copyright)\s*/i, '').replace(/^(1[5-9]\d\d|20\d\d)\s*/, '').trim())
+    .filter((line) => line && !/^public domain$/i.test(line));
+  const year = /\b(1[5-9]\d\d|20\d\d)\b/.exec(meta.copyright || '');
+  return {
+    songNumber: ccliId,
+    title: meta.title || '',
+    artist: meta.artist || '',
+    writers: split(meta.writers),
+    copyrights,
+    administrators: meta.administrators || [],
+    copyrightYear: year ? year[1] : '',
+    publicDomain: /public domain/i.test(meta.copyright || ''),
+    importedFrom: 'songselect',
+    importedAt: new Date().toISOString(),
+  };
+}
+
 /** The song's copyright footer is one line: SongSelect's copyright and "Admin. by" lines, joined. */
 const oneLine = (text) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).join(' · ');
 
@@ -589,6 +613,8 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
         defaultKey: meta.key || '',
         attribution: [meta.copyright, `CCLI Song # ${page.ccliId}`].filter(Boolean).join('\n'),
       };
+      // CCLI's own details for the song (kept for CCLI reporting and the copyright footer).
+      const ccliMeta = songSelectCcliMeta(meta, page.ccliId);
       const existing = (await api('GET', `/api/songs?ccli=${encodeURIComponent(page.ccliId)}`)).songs.find((entry) => entry.source?.ccliId === page.ccliId) ?? null;
       if (existing) {
         // Fill in what an earlier, incomplete import left empty; never overwrite edits.
@@ -601,6 +627,9 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
         song = (
           await api('PATCH', `/api/songs/${encodeURIComponent(existing.id)}`, {
             ...fill,
+            ...(!existing.ccli ? { ccli: page.ccliId } : {}),
+            ccliMeta,
+            fillCcliMeta: true,
             source: { ...existing.source, ...sourceBase, keys: existing.source.keys.length ? existing.source.keys : sourceBase.keys },
           })
         ).song;
@@ -620,6 +649,7 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
             songKey: meta.key || '',
             sections: lyrics.sections.map((section) => ({ label: section.label, text: section.text, chords: '' })),
             source: sourceBase,
+            ccliMeta,
           })
         ).song;
         progress('lyrics', 'done', `Lyrics added (${lyrics.sections.length} sections).`);
@@ -774,4 +804,5 @@ function createSongSelect({ app, getControlWindow, readStoredSession, testMode, 
   return { open, close, setBounds, navigate, importSong, getAnotherKey, library, diagnose, loadKeys, state: stateSnapshot, layout };
 }
 
-module.exports = { createSongSelect, parseSongSelectUrl, songSelectUrls, hasSongFile };
+module.exports = {
+  songSelectCcliMeta, createSongSelect, parseSongSelectUrl, songSelectUrls, hasSongFile };

@@ -20,3 +20,4 @@ export * from './songSearch.js';
 export * from './songFiles.js';
 export * from './merge.js';
 export * from './people.js';
+export * from './ccli.js';

@@ -6,7 +6,8 @@ import { pipeline } from 'node:stream/promises';
 import { config } from '../config.js';
 import type { FastifyPluginAsync } from 'fastify';
 import type { Song, SongChordChart, SongSection, SongSourceFile } from '@anthem/shared';
-import { parseSongFile, searchSongs, hasSongFile, normalizeSongArrangements, paginateLyrics, refreshSongSlides, chordChartText, safePathSegment, sanitizeChordChart, sanitizeSongSource } from '@anthem/shared';
+import { parseSongFile, searchSongs, hasSongFile, normalizeSongArrangements, paginateLyrics, refreshSongSlides, chordChartText, safePathSegment, sanitizeChordChart, sanitizeSongSource, sanitizeCcliMeta, mergeCcliMeta, parseCcliCopyright } from '@anthem/shared';
+import { rememberCcliLicenseNumber } from '../ccli.js';
 import { db } from '../db.js';
 import { requireAuth, requireRole } from '../auth.js';
 import { toServiceItem, toSong } from '../mappers.js';
@@ -116,6 +117,18 @@ export const songRoutes: FastifyPluginAsync = async (app) => {
       now,
       now,
     );
+    const proMeta = parsed.ccli || parsed.copyright
+      ? sanitizeCcliMeta({
+          songNumber: parsed.ccli,
+          title: parsed.title,
+          artist: parsed.artist,
+          writers: parsed.author.split(/\s*[,|]\s*/),
+          ...parseCcliCopyright(parsed.copyright),
+          importedFrom: 'propresenter',
+          importedAt: now,
+        })
+      : null;
+    if (proMeta) db.prepare('UPDATE songs SET ccli_meta = ? WHERE id = ?').run(JSON.stringify(proMeta), id);
 
     const song = toSong(db.prepare('SELECT * FROM songs WHERE id = ?').get(id) as Record<string, unknown>);
     return reply.code(201).send({ song, warnings: parsed.warnings });
@@ -145,6 +158,7 @@ export const songRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(400).send({ error: error instanceof Error ? error.message : 'Could not read that song file.' });
     }
     const now = new Date().toISOString();
+    if (parsed.licenseNumber) rememberCcliLicenseNumber(parsed.licenseNumber);
     const existingRow = parsed.ccli
       ? (db.prepare('SELECT * FROM songs WHERE ccli = ? ORDER BY created_at LIMIT 1').get(parsed.ccli) as Record<string, unknown> | undefined)
       : undefined;
@@ -166,6 +180,11 @@ export const songRoutes: FastifyPluginAsync = async (app) => {
       if (!existing.author && parsed.author) { updates.author = parsed.author.slice(0, 300); filled.push('author'); }
       if (!existing.copyright && parsed.copyright) { updates.copyright = parsed.copyright.slice(0, 500); filled.push('copyright'); }
       if (chordsAdded) filled.push(`chords for ${chordsAdded} section${chordsAdded === 1 ? '' : 's'}`);
+      const mergedMeta = mergeCcliMeta(existing.ccliMeta, parsed.ccliMeta ?? null);
+      if (JSON.stringify(mergedMeta) !== JSON.stringify(existing.ccliMeta ?? null)) {
+        updates.ccli_meta = JSON.stringify(mergedMeta ?? {});
+        filled.push('CCLI details');
+      }
       if (filled.length) {
         const columns = Object.keys(updates);
         db.prepare(`UPDATE songs SET ${[...columns.map((column) => `${column} = ?`), 'sections = ?', 'updated_at = ?'].join(', ')} WHERE id = ?`).run(
@@ -196,6 +215,7 @@ export const songRoutes: FastifyPluginAsync = async (app) => {
       now,
       now,
     );
+    if (parsed.ccliMeta) db.prepare('UPDATE songs SET ccli_meta = ? WHERE id = ?').run(JSON.stringify(parsed.ccliMeta), id);
     const song = toSong(db.prepare('SELECT * FROM songs WHERE id = ?').get(id) as Record<string, unknown>);
     return reply.code(201).send({ song, updated: false, filled: [], format: parsed.format, warnings: parsed.warnings });
   });
@@ -233,6 +253,11 @@ export const songRoutes: FastifyPluginAsync = async (app) => {
       now,
       now,
     );
+    const ccliMeta = sanitizeCcliMeta(body.ccliMeta);
+    if (ccliMeta) {
+      db.prepare('UPDATE songs SET ccli_meta = ? WHERE id = ?').run(JSON.stringify(ccliMeta), id);
+      if (typeof body.ccli !== 'string' || !body.ccli) db.prepare('UPDATE songs SET ccli = ? WHERE id = ?').run(ccliMeta.songNumber, id);
+    }
     const source = sanitizeSongSource(body.source);
     if (source) {
       // Files (and the chord charts that come with them) are only added through the files endpoint.
@@ -315,6 +340,13 @@ export const songRoutes: FastifyPluginAsync = async (app) => {
       const source = sanitizeSongSource(body.source);
       updates.push('source = ?');
       values.push(JSON.stringify(source ? { ...source, files: existingSong.source?.files ?? [], chordCharts: existingSong.source?.chordCharts ?? [] } : {}));
+    }
+    if (body.ccliMeta !== undefined) {
+      // CCLI's details: replaced as given, or with fillCcliMeta only what is missing is filled in (SongSelect re-imports).
+      const incoming = sanitizeCcliMeta(body.ccliMeta);
+      const meta = body.fillCcliMeta === true ? mergeCcliMeta(existingSong.ccliMeta, incoming) : incoming;
+      updates.push('ccli_meta = ?');
+      values.push(JSON.stringify(meta ?? {}));
     }
     if (updates.length === 0) return reply.code(400).send({ error: 'Nothing to update.' });
     updates.push('updated_at = ?');

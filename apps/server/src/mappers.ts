@@ -10,7 +10,7 @@ import type {
   SongSection,
   User,
 } from '@anthem/shared';
-import { normalizeSongArrangements, sanitizeSlides, sanitizeSongSource, songArrangements } from '@anthem/shared';
+import { normalizeSongArrangements, sanitizeSlides, sanitizeSongSource, sanitizeCcliMeta, songArrangements } from '@anthem/shared';
 
 function parseJsonList(value: unknown): unknown[] {
   try {
@@ -91,6 +91,13 @@ export function toSong(row: Row): Song {
     source: (() => {
       try {
         return sanitizeSongSource(JSON.parse(str(row, 'source', '{}')));
+      } catch {
+        return null;
+      }
+    })(),
+    ccliMeta: (() => {
+      try {
+        return sanitizeCcliMeta(JSON.parse(str(row, 'ccli_meta', '{}')));
       } catch {
         return null;
       }

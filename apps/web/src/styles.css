@@ -1345,3 +1345,31 @@ input[type="color"]::-moz-color-swatch { border: none; border-radius: 5px; }
 .filmstrip-people .person-avatar { margin-left: -4px; }
 .remote-selection { position: absolute; inset: -3px; border: 2px solid; border-radius: 3px; pointer-events: none; }
 .remote-selection-name { position: absolute; left: -2px; top: -20px; padding: 1px 6px; border-radius: 4px 4px 4px 0; color: #fff; font-size: 11px; font-weight: 700; white-space: nowrap; }
+
+/* CCLI reporting (Settings) and CCLI details (Songs) */
+.ccli-reporting { display: flex; flex-direction: column; gap: 14px; }
+.ccli-config { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--panel-2); }
+.ccli-config-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.ccli-copy-types { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.ccli-check { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text); }
+.ccli-check input { width: auto; }
+.ccli-reports-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ccli-report-list { display: flex; flex-direction: column; gap: 8px; }
+.ccli-report { border: 1px solid var(--border); border-radius: 10px; background: var(--panel); overflow: hidden; }
+.ccli-report-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; background: transparent; border: 0; color: var(--text); text-align: left; cursor: pointer; flex-wrap: wrap; font-size: 12px; }
+.ccli-report-head:hover { background: var(--panel-2); }
+.ccli-status { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; padding: 3px 8px; border-radius: 999px; background: var(--panel-2); color: var(--muted); }
+.ccli-status-ready { background: rgba(240, 163, 94, 0.15); color: var(--accent); }
+.ccli-status-failed { background: var(--danger-soft); color: var(--danger); }
+.ccli-status-submitted { background: var(--success-soft); color: var(--success); }
+.ccli-report-body { padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
+.ccli-number { font-variant-numeric: tabular-nums; font-weight: 600; }
+.ccli-count { width: 64px; padding: 4px 6px; }
+.ccli-excluded { margin: 0; padding-left: 18px; font-size: 11px; display: flex; flex-direction: column; gap: 4px; }
+.ccli-excluded .tiny-button { margin-left: 8px; }
+.ccli-report-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ccli-details { border: 1px solid var(--border-soft); border-radius: 10px; padding: 10px 12px; margin: 10px 0; background: var(--panel-2); }
+.ccli-details dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 16px; margin: 8px 0 0; }
+.ccli-details dt { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.ccli-details dd { margin: 2px 0 0; font-size: 12px; color: var(--text); }
+@media (max-width: 640px) { .ccli-report-head { gap: 6px 10px; } }

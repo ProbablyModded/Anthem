@@ -19,6 +19,7 @@ import { ArrangementEditor } from '../editor/ArrangementEditor';
 import { PageHeader } from '../components/Shell';
 import { EmptyState, Field, Modal, Spinner, useToast } from '../components/ui';
 import { SongSelectFiles } from '../components/SongSelectFiles';
+import { CcliSongDetails } from '../components/CcliReporting';
 import { SongFileImportButton } from '../components/SongImportSettings';
 import { useAuth } from '../auth';
 import { useSectionColors } from '../sectionColors';
@@ -531,6 +532,8 @@ export function Songs() {
                   />
                 </Field>
               </div>
+
+              {draft.ccliMeta ? <CcliSongDetails meta={draft.ccliMeta} /> : null}
 
               {draft.source && draft.id ? <SongSelectFiles song={draft} canEdit={canEdit} onGetAnotherKey={() => openSongSelect(draft.id)} /> : null}
 
